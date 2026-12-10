@@ -15,7 +15,7 @@ The robot is a **floor-mounted industrial-style arm**, with its base bolted to t
 
 | Joint | Type | Hardware |
 |---|---|---|
-| J1 Base yaw | Revolute | A turret turning on a fixed pedestal |
+| J1 Base yaw | Revolute | A turntable on a short, fixed floor base, carrying a slim rotating column |
 | J2 Shoulder pitch | Revolute | A clevis on top of the turret, 0.65 m above the floor |
 | J3 Elbow pitch | Revolute | Joins the upper arm and the forearm |
 | J4 Telescopic forearm | **Prismatic** | A three-stage telescope: an outer sleeve fixed to the elbow and three nested tubes. The innermost tube carries the gripper. |

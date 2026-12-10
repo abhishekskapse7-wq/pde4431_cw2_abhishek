@@ -41,8 +41,9 @@ H = 0.65             # m  shoulder height (d1)
 L1 = 0.40            # m  upper arm (a2)
 D4 = 0.32            # m  elbow -> tool point with the telescope fully retracted
 STROKE = 0.375       # m  telescope stroke (three stages of 0.125 m)
-PEDESTAL_R = 0.16    # m  radius of the fixed pedestal + turret
-PEDESTAL_TOP = 0.43  # m  top of the turret
+BASE_R, BASE_TOP = 0.17, 0.17   # m  short fixed floor base with the turntable on top
+COLUMN_R = 0.09      # m  slim rotating column from the turntable up to the shoulder housing
+PEDESTAL_TOP = 0.43  # m  top of the slim column (the shoulder housing starts here)
 HOUSING = (0.13, 0.43, 0.74)   # m  shoulder housing on the turret: radius, bottom, top  # m  top of the turret (shoulder housing sits above it)
 CUBE = 0.06          # m  cube edge
 
@@ -290,6 +291,11 @@ def robot_parts(q):
             "grip": grip, "caps": caps}
 
 
+def _base(p):
+    """Distance from p to the robot's own base: floor base + slim column."""
+    return min(_cyl(p, BASE_R, 0.0, BASE_TOP), _cyl(p, COLUMN_R, BASE_TOP, PEDESTAL_TOP))
+
+
 def _cyl(p, rad, z0, z1):
     dr = max(math.hypot(p[0], p[1]) - rad, 0.0)
     dz = max(z0 - p[2], 0.0, p[2] - z1)
@@ -327,14 +333,14 @@ def check(q, carrying=False, cubes=None, exclude=()):
     # and the forearm/gripper folding back onto the upper arm
     for name, a, b, rad in P["caps"][1:]:
         pts = _seg_pts(a, b, 12)
-        out.append((min(_cyl(p, PEDESTAL_R, 0.0, PEDESTAL_TOP) for p in pts) - rad, SAFETY, f"base ({name})"))
-    out.append((min(_cyl(p, PEDESTAL_R, 0.0, PEDESTAL_TOP) for p in P["grip"]), SAFETY, "base (gripper)"))
+        out.append((min(_base(p) for p in pts) - rad, SAFETY, f"base ({name})"))
+    out.append((min(_base(p) for p in P["grip"]), SAFETY, "base (gripper)"))
     hr, h0, h1 = HOUSING
     for name, a, b, rad in P["caps"][1:]:
         pts = _seg_pts(a, b, 12)
         out.append((min(_cyl(p, hr, h0, h1) for p in pts) - rad, SAFETY, f"shoulder housing ({name})"))
     out.append((min(_cyl(p, hr, h0, h1) for p in P["grip"]), SAFETY, "shoulder housing (gripper)"))
-    out.append((min(_cyl(p, PEDESTAL_R, 0.0, PEDESTAL_TOP) for p in _seg_pts(P["shoulder"], P["elbow"], 8)[2:])
+    out.append((min(_base(p) for p in _seg_pts(P["shoulder"], P["elbow"], 8)[2:])
                 - R_UPPER, SAFETY, "base (upper arm)"))
     sh, el = P["shoulder"], P["elbow"]
     upper_far = add(sh, mul(sub(el, sh), 0.7))
@@ -546,7 +552,7 @@ def api_scene():
         "slots": SLOTS, "cubes": CUBES_START, "cube": CUBE, "colours": CUBE_COLOURS,
         "home": HOME, "qmin": QMIN, "qmax": QMAX,
         "joints": [{"name": j[0], "type": j[1]} for j in JOINTS],
-        "geom": {"H": H, "L1": L1, "D4": D4, "stroke": STROKE, "pedR": PEDESTAL_R,
+        "geom": {"H": H, "L1": L1, "D4": D4, "stroke": STROKE, "baseR": BASE_R, "baseTop": BASE_TOP, "colR": COLUMN_R,
                  "pedTop": PEDESTAL_TOP, "housing": HOUSING, "sleeve": SLEEVE, "stages": STAGES, "stageR": STAGE_R},
     })
 
