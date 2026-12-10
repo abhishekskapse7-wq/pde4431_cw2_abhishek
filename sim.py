@@ -184,9 +184,9 @@ class ShelfLoader:
                fontsize=7.8, color="#555")
 
         f.text(0.012, 0.255, "View", fontsize=10, weight="bold", color="#444")
-        self.checks = CheckButtons(f.add_axes([0.012, 0.15, 0.235, 0.1]),
-                                   ["joint frames", "end-effector path", "workspace dome", "orbit view"],
-                                   [False, True, False, False])
+        self.checks = CheckButtons(f.add_axes([0.012, 0.165, 0.235, 0.085]),
+                                   ["joint frames", "end-effector path", "workspace dome"],
+                                   [False, True, False])
         self.checks.on_clicked(self._on_check)
 
     def _build_readouts(self):
@@ -329,10 +329,6 @@ class ShelfLoader:
 
     def _tick(self):
         now = time.perf_counter()
-        if self.checks.get_status()[3]:                     # orbit view: camera circles the cell
-            self.ax.view_init(elev=self.ax.elev, azim=self.ax.azim + 0.8)
-            if not self.frames:
-                self.fig.canvas.draw_idle()
         if not self.frames or self.paused:
             self.wall = now
             return
