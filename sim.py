@@ -33,6 +33,7 @@ for key in ("keymap.back", "keymap.forward", "keymap.pan", "keymap.zoom", "keyma
     plt.rcParams[key] = []
 
 ORANGE, DARK = "#f08a24", "#33373c"
+SINGULAR_W = 0.02      # manipulability below this is reported as near a singularity
 WOOD, WOOD_D = "#c9a77c", "#a9875c"
 CUBE_COLOURS = R.CUBE_COLOURS
 DEG = R.DEG
@@ -70,6 +71,7 @@ class ShelfLoader:
         self.carried = -1           # cube held in manual mode
         self.grip = False
         self.frames, self.k, self.paused = None, 0, False
+        self.last_frames = None
         self.trail = []
         self._sync = False          # True while sliders are being set by code
 
@@ -169,7 +171,8 @@ class ShelfLoader:
             s.on_changed(lambda v, i=i: self._on_slider(i, v))
             self.sliders.append(s)
         f.text(0.012, 0.468, "Extend the prismatic joint:", fontsize=8.5, color="#a0520f", weight="bold")
-        self.b_grip = btn([0.012, 0.395, 0.235, 0.034], "Grab cube", self.toggle_grip)
+        self.b_grip = btn([0.012, 0.395, 0.115, 0.034], "Grab cube", self.toggle_grip)
+        self.b_graph = btn([0.132, 0.395, 0.115, 0.034], "Joint graphs", self.show_graphs, "#ffe7cf")
 
         f.text(0.012, 0.36, "Move the end effector (inverse kinematics)", fontsize=10, weight="bold", color="#444")
         self.tb = []
@@ -190,7 +193,7 @@ class ShelfLoader:
         self.status = f.text(0.012, 0.13, "", fontsize=9, color="#1f8a4c", wrap=True)
         self.ee_text = f.text(0.012, 0.025, "", fontsize=9, family="monospace", va="bottom")
         tax = f.add_axes([0.29, 0.015, 0.42, 0.17]); tax.axis("off")
-        tax.set_title("Denavit-Hartenberg parameters (live)", fontsize=9.5, loc="left", weight="bold")
+        tax.set_title("Denavit-Hartenberg parameters (live)   - blue = joint variable", fontsize=9.5, loc="left", weight="bold")
         rows = R.dh_rows(self.q)
         self.table = tax.table(cellText=[[r[0], "", "", "", ""] for r in rows],
                                colLabels=["Axis (i)", "aᵢ (m)", "αᵢ (°)", "dᵢ (m)", "θᵢ (°)"],
@@ -251,7 +254,8 @@ class ShelfLoader:
     def _update_panel(self, carrying):
         q = self.q
         for r, row in enumerate(R.dh_rows(q), start=1):
-            vals = [row[0], f"{row[1]:.3f}", f"{row[2]:.0f}", f"{row[3]:.3f}", f"{row[4]:.1f}"]
+            theta = f"{row[4]:.1f}" if r <= 3 else "0 (fixed)"     # no theta variable for the translational joint
+            vals = [row[0], f"{row[1]:.3f}", f"{row[2]:.0f}", f"{row[3]:.3f}", theta]
             for c, v in enumerate(vals):
                 cell = self.table[r, c]
                 cell.get_text().set_text(v)
@@ -266,9 +270,11 @@ class ShelfLoader:
             f = self._frame()
             held = {k for k in (f["carry"], f["touch"]) if k >= 0}
         rep = R.check(q, carrying, self.cubes, held)
+        w = R.manipulability(q)
         self.ee_text.set_text(
             f"end effector  x {p[0]:6.3f}  y {p[1]:6.3f}  z {p[2]:6.3f} m\n"
             f"approach angle {R.approach_angle(q):6.1f}°\n"
+            f"manipulability w {w:.3f}" + ("   NEAR SINGULARITY" if w < SINGULAR_W else "") + "\n"
             f"closest arm clearance {rep['gap'] * 1000:4.0f} mm\n"
             + ("SAFE" if rep["safe"] else "UNSAFE") + f" - tightest: {rep['worst']}")
         if not self._sync:
@@ -316,6 +322,7 @@ class ShelfLoader:
 
     def _start(self, frames):
         self.frames, self.k, self.paused, self.trail = frames, 0, False, []
+        self.last_frames = frames
         self.sim_t, self.wall = 0.0, time.perf_counter()     # playback runs in real time
         self.b_pause.label.set_text("Pause")
 
@@ -389,7 +396,9 @@ class ShelfLoader:
         q, why = R.ik_position(*p, self.q, self.carried >= 0, self.cubes, self._held())
         if q is None:
             return self.say(f"Cannot reach ({p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}): {why}", False)
-        self._try(q, label)
+        if self._try(q, label):
+            err = math.dist(R.tip(q), p) * 1000          # put the IK answer back through FK
+            self.say(f"{label}. IK solution checked with FK: error {err:.6f} mm")
 
     def go_xyz(self, _=None):
         if self.frames:
@@ -426,6 +435,43 @@ class ShelfLoader:
                      else "No cube at the end effector - move the end effector onto a cube first.", self.carried >= 0)
         self.b_grip.label.set_text("Release cube" if self.grip else "Grab cube")
         self.refresh()
+
+    def show_graphs(self, _=None):
+        """Joint positions and velocities over the last animated motion."""
+        fr = self.last_frames
+        if not fr:
+            return self.say("Run a pick-and-place first, then open the joint graphs.", False)
+        t = [k * R.DT for k in range(len(fr))]
+        units = ["deg", "deg", "deg", "m"]
+        conv = [1 / DEG, 1 / DEG, 1 / DEG, 1.0]
+        fig, axs = plt.subplots(4, 2, figsize=(11, 8), sharex=True)
+        fig.suptitle("Joint motion during the last task (quintic profiles)", weight="bold")
+        for i in range(4):
+            q = [f["q"][i] * conv[i] for f in fr]
+            v = [(q[k + 1] - q[k - 1]) / (2 * R.DT) if 0 < k < len(q) - 1 else 0.0 for k in range(len(q))]
+            lo, hi = R.QMIN[i] * conv[i], R.QMAX[i] * conv[i]
+            name = ["θ1 base", "θ2 shoulder", "θ3 elbow", "d4 telescope (prismatic)"][i]
+            axs[i, 0].plot(t, q, color=ORANGE if i == 3 else "#2457d6")
+            axs[i, 0].axhline(lo, ls=":", color="#d23b2e", lw=1); axs[i, 0].axhline(hi, ls=":", color="#d23b2e", lw=1)
+            axs[i, 0].set_ylabel(f"{name}\n({units[i]})", fontsize=8)
+            axs[i, 1].plot(t, v, color="#8e24aa")
+            axs[i, 1].set_ylabel(f"velocity\n({units[i]}/s)", fontsize=8)
+            # shade the moves where only the telescope works
+            k0 = None
+            for k, f in enumerate(fr + [{"phase": ""}]):
+                tele = "prismatic only" in f["phase"]
+                if tele and k0 is None:
+                    k0 = k
+                if not tele and k0 is not None:
+                    for c in range(2):
+                        axs[i, c].axvspan(t[k0], t[min(k, len(t) - 1)], color="#f08a24", alpha=0.12, lw=0)
+                    k0 = None
+        axs[0, 0].set_title("position (red dotted = joint limits)", fontsize=9)
+        axs[0, 1].set_title("velocity (orange bands = telescope-only moves)", fontsize=9)
+        axs[3, 0].set_xlabel("time (s)"); axs[3, 1].set_xlabel("time (s)")
+        fig.tight_layout()
+        fig.show()
+        return fig
 
     @staticmethod
     def _support(c):

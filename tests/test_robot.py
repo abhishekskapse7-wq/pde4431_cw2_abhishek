@@ -91,3 +91,21 @@ def test_dh_table_matches_forward_kinematics():
     for _, a, alpha, d, theta in R.dh_rows(q):
         T = R.matmul(T, R.dh(theta * R.DEG, d, a, alpha * R.DEG))
     assert [T[0][3], T[1][3], T[2][3]] == pytest.approx(R.tip(q), abs=1e-12)
+
+
+def test_jacobian_matches_finite_differences():
+    q, e = [0.3, 0.5, -1.0, 0.2], 1e-6
+    J = R.jacobian(q)
+    for i in range(R.N):
+        hi = [q[k] + (e if k == i else 0) for k in range(R.N)]
+        lo = [q[k] - (e if k == i else 0) for k in range(R.N)]
+        a, b = R.tip(hi), R.tip(lo)
+        assert [(a[r] - b[r]) / (2 * e) for r in range(3)] == pytest.approx([J[r][i] for r in range(3)], abs=1e-6)
+
+
+def test_singularity_when_end_effector_is_on_the_base_axis():
+    # forearm folded so the end effector sits on the z axis: turning the base cannot move it
+    q, _ = R.ik_position(0.0, 0.0, 1.2, R.HOME)
+    assert q is not None
+    assert R.manipulability(q) < 1e-6
+    assert R.manipulability(R.HOME) > 0.05

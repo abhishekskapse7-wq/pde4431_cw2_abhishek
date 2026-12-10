@@ -8,6 +8,8 @@ This project models a 4-joint robot arm and simulates it in Python. The arm pick
 
 ![Simulator window](docs/screenshot.png)
 
+![Joint graphs](docs/joint_graphs.png)
+
 ---
 
 ## 1. Robot design
@@ -37,6 +39,8 @@ The prismatic joint is a telescopic forearm. It slides the end effector along th
 * **Coordinate frame:** the origin is at the base on the floor. Z points up, and +X points towards the bookcase.
 * **α₁ = 90°** turns the shoulder and elbow axes horizontal, so the arm moves in a vertical plane that the base turns.
 * **θ₃ has a +90° offset, and α₃ = 90°.** Together they point z₃ along the forearm, so joint 4 slides the end effector straight along the forearm.
+* **Joint 4 is translational, so it has no θ variable.** θ₄ is fixed at 0°, and its joint variable is d₄, the extension.
+* **Variables and constants:** for joints 1-3 the variable is θᵢ and dᵢ is constant. For joint 4 the variable is d₄ and θ₄ is constant.
 * **Approach angle:** the forearm angle from horizontal is θ₂ + θ₃. It is −90° (straight down) for picking from the floor. For each shelf slot, the program chooses the angle with the most clearance: −18°, −34° and −16° for slots 1, 2 and 3.
 
 ## 2. Scene
@@ -62,7 +66,9 @@ python sim.py
 * **Move the end effector (inverse kinematics):** type X, Y, Z and press **Go**, or jog the end effector with the arrow keys (X/Y) and Page Up/Page Down (Z). The program solves the joint values.
 * **Grab cube / Release cube:** pick a cube up by hand when the end effector is on it.
 * **View options:** joint frames (the x, y and z axes of each D-H frame), the end-effector path and the reachable workspace.
-* **Live D-H table** in the Axis | aᵢ | αᵢ | dᵢ | θᵢ layout, with the joint variables highlighted, and the **⁰T₄** matrix.
+* **Live D-H table** in the Axis | aᵢ | αᵢ | dᵢ | θᵢ layout, with the joint variables highlighted in blue (θ₄ shows as fixed), and the **⁰T₄** matrix.
+* **Joint graphs:** opens a window with the position and velocity of every joint during the last animated task.
+* **Readouts:** the end-effector position, approach angle, manipulability (with a near-singularity warning), the tightest clearance, and an FK check of every IK solution.
 
 To render the full task to a video file instead (this needs ffmpeg):
 
@@ -91,11 +97,32 @@ Every move uses a **quintic (5th-order) time profile**, so position, velocity an
 ### Collision checking
 Every pose of every planned motion is checked against the bookcase, the floor, the other cubes and the robot's own base. The links are treated as capsules (line segments with a radius), and the obstacles as boxes. The arm must keep at least 20 mm of clearance; the end effector and the carried cube must keep 5 mm. The planner refuses any motion that breaks these rules, and joint sliders or IK targets that would cause a collision are blocked.
 
+### Jacobian, manipulability and singularities
+`jacobian(q)` builds the 3 × 4 linear-velocity Jacobian from the D-H frames:
+* a revolute joint gives the column zᵢ₋₁ × (pₑ − pᵢ₋₁)
+* the prismatic joint gives the column zᵢ₋₁
+
+`manipulability(q)` returns Yoshikawa's measure, w = √det(J Jᵀ). It drops to zero at a singularity.
+
+Because of the telescope, a straight elbow is **not** a singularity for this arm: the prismatic joint can still move the end effector along the forearm. The singular case is when the end effector lies on the base axis, where turning the base no longer moves it. The simulator shows w live and warns when it falls below 0.02.
+
+## 5. Advanced features (independent study)
+Beyond forward and inverse kinematics, the project includes:
+1. **Animated pick-and-place** of all three cubes, with pause, speed control and video export.
+2. **Closed-form IK for an R-R-P chain with a chosen approach angle** (a quadratic in the telescope length), plus position-only IK that resolves the redundancy of four joints for three coordinates.
+3. **Quintic trajectory planning**, timed from joint speed limits, with straight-line Cartesian moves into and out of the bookcase.
+4. **Telescope-only vertical moves:** picking from the floor moves only the prismatic joint.
+5. **The Jacobian, the manipulability index and singularity detection.**
+6. **Collision and self-collision checking** on every planned frame, with unsafe manual moves blocked.
+7. **Joint position and velocity graphs**, showing the smooth start and stop of each move and the telescope-only moves.
+8. **The reachable workspace** and the D-H joint frames, both drawn in 3D.
+9. **Automated tests** (`pytest`).
+
 ### Results
 * All four required positions (the floor and the three slots) are reached exactly.
 * The full three-cube task takes about 93 s at 1× speed. The arm never comes closer than 20 mm to anything, and every joint stays within its limits.
 
-## 5. Tests
+## 6. Tests
 
 ```bash
 pytest -q
@@ -108,9 +135,11 @@ The tests check:
 * IK round trips
 * that unreachable targets are rejected
 * that picking from the floor uses only the prismatic joint
+* the Jacobian against numerical differentiation
+* singularity detection
 * a collision-free full task in all six pick orders
 
-## 6. Files
+## 7. Files
 
 ```
 robot.py            Kinematics engine: D-H model, FK, IK, trajectory planning, collision checking

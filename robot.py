@@ -167,6 +167,34 @@ def approach_angle(q):
     return (q[1] + q[2]) / DEG
 
 
+# ------------------------------------------------------------------ Jacobian
+def jacobian(q):
+    """Linear-velocity Jacobian Jv (3 x 4): column i is how fast the end
+    effector moves for a unit speed of joint i.
+        revolute joint i:   z(i-1) x (p_end - p(i-1))
+        prismatic joint i:  z(i-1)
+    where z(i-1) and p(i-1) are the axis and origin of frame i-1."""
+    fr = fk_all(q)
+    pe = _o(fr[-1])
+    cols = []
+    for i, j in enumerate(JOINTS):
+        z = [fr[i][0][2], fr[i][1][2], fr[i][2][2]]
+        cols.append(cross(z, sub(pe, _o(fr[i]))) if j[1] == "R" else z)
+    return [[cols[c][r] for c in range(N)] for r in range(3)]
+
+
+def manipulability(q):
+    """Yoshikawa manipulability w = sqrt(det(Jv Jv^T)).  It is 0 at a
+    singularity (the end effector cannot move in some direction) and grows
+    the more freely the arm can move."""
+    J = jacobian(q)
+    M = [[sum(J[r][k] * J[c][k] for k in range(N)) for c in range(3)] for r in range(3)]
+    det = (M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1])
+           - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0])
+           + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]))
+    return math.sqrt(max(det, 0.0))
+
+
 # ------------------------------------------------------------------ inverse kinematics
 def ik_approach(x, y, z, phi_deg, prefer_d=None):
     """Closed-form IK with the forearm at angle phi to the horizontal.
