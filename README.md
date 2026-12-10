@@ -2,7 +2,7 @@
 
 **Module:** PDE4431 Robot Manipulation · **Language:** Python · **Author:** Abhishek
 
-🎥 **Demo video:** https://youtu.be/REPLACE_WITH_YOUR_VIDEO_ID
+🎥 **Demo video:** 
 🌐 **Live simulator:** https://abhishekskapse7-wq.github.io/pde4431_cw2_abhishek/
 
 This project designs and tests a robot arm in simulation. The arm picks three cubes up from the floor and places them in a three-level bookcase. Each cube has its own slot, and each slot is on a different level and at a different position. All of the robotics maths is written in Python (`robot.py`). The web page runs that same Python file in the browser using Pyodide, and uses three.js only to draw the 3D scene.
