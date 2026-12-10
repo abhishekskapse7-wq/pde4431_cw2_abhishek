@@ -606,16 +606,30 @@ def nearest_cube(q, cubes, reach=0.035):
     return k
 
 
-def workspace_points(n=3000, seed=4):
-    import random
-    rnd = random.Random(seed)
-    out = []
-    for _ in range(n):
-        q = [QMIN[i] + rnd.random() * (QMAX[i] - QMIN[i]) for i in range(N)]
-        p = tip(q)
-        if p[2] >= 0:
-            out.append(p)
-    return out
+def workspace_profile(nz=36, step_deg=2.0, d_steps=6):
+    """Outer boundary of the reachable workspace in the arm's vertical plane.
+    The arm plane is swept through all shoulder angles, elbow angles and
+    telescope lengths (planar FK); for each height band the largest reach
+    from the base axis is kept.  Turning this profile about the base axis gives
+    the 'dome' that simulation packages show.
+    Returns a list of (radius, height) points from the floor to the top."""
+    zmax = H + L1 + D4 + STROKE
+    best = [0.0] * nz
+    th2 = QMIN[1]
+    while th2 <= QMAX[1] + 1e-9:
+        er, ez = L1 * math.cos(th2), H + L1 * math.sin(th2)
+        th3 = QMIN[2]
+        while th3 <= QMAX[2] + 1e-9:
+            phi = th2 + th3
+            for k in range(d_steps + 1):
+                d = D4 + STROKE * k / d_steps
+                r, z = er + d * math.cos(phi), ez + d * math.sin(phi)
+                if 0 <= z <= zmax:
+                    b = min(nz - 1, int(z / zmax * nz))
+                    best[b] = max(best[b], abs(r))
+            th3 += step_deg * DEG
+        th2 += step_deg * DEG
+    return [(best[b], (b + 0.5) / nz * zmax) for b in range(nz) if best[b] > 0]
 
 
 if __name__ == "__main__":

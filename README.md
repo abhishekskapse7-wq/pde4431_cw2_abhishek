@@ -10,6 +10,8 @@ This project models a 4-joint robot arm and simulates it in Python. The arm pick
 
 ![Joint graphs](docs/joint_graphs.png)
 
+![Workspace dome](docs/workspace_dome.png)
+
 ---
 
 ## 1. Robot design
@@ -65,7 +67,7 @@ python sim.py
 * **Joint sliders (forward kinematics):** θ₁, θ₂, θ₃ and the telescopic extension d₄. The end effector, the D-H table and ⁰T₄ update as you move them.
 * **Move the end effector (inverse kinematics):** type X, Y, Z and press **Go**, or jog the end effector with the arrow keys (X/Y) and Page Up/Page Down (Z). The program solves the joint values.
 * **Grab cube / Release cube:** pick a cube up by hand when the end effector is on it.
-* **View options:** joint frames (the x, y and z axes of each D-H frame), the end-effector path and the reachable workspace.
+* **View options:** joint frames (the x, y and z axes of each D-H frame), the end-effector path, the **workspace dome** (a see-through envelope of every point the end effector can reach) and **orbit view** (the camera circles the cell, even during an animation).
 * **Live D-H table** in the Axis | aᵢ | αᵢ | dᵢ | θᵢ layout, with the joint variables highlighted in blue (θ₄ shows as fixed), and the **⁰T₄** matrix.
 * **Joint graphs:** opens a window with the position and velocity of every joint during the last animated task.
 * **Readouts:** the end-effector position, approach angle, manipulability (with a near-singularity warning), the tightest clearance, and an FK check of every IK solution.
@@ -115,7 +117,7 @@ Beyond forward and inverse kinematics, the project includes:
 5. **The Jacobian, the manipulability index and singularity detection.**
 6. **Collision and self-collision checking** on every planned frame, with unsafe manual moves blocked.
 7. **Joint position and velocity graphs**, showing the smooth start and stop of each move and the telescope-only moves.
-8. **The reachable workspace** and the D-H joint frames, both drawn in 3D.
+8. **A workspace dome**, as robot simulation software shows it: the arm plane is swept through every joint value, and the outer reach boundary is turned about the base axis. The gap behind the robot is the ±170° base limit. Also: the D-H joint frames in 3D and an orbiting camera.
 9. **Automated tests** (`pytest`).
 
 ### Results

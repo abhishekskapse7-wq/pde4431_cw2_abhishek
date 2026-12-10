@@ -109,3 +109,14 @@ def test_singularity_when_end_effector_is_on_the_base_axis():
     assert q is not None
     assert R.manipulability(q) < 1e-6
     assert R.manipulability(R.HOME) > 0.05
+
+
+def test_every_target_lies_inside_the_workspace_dome():
+    prof = R.workspace_profile()
+    zs = [z for _, z in prof]
+    band = (zs[1] - zs[0]) if len(zs) > 1 else 0.05
+    targets = list(R.CUBES_START) + [(s[0], s[1], s[2] + R.CUBE / 2) for s in R.SLOTS]
+    for x, y, z in targets:
+        r = math.hypot(x, y)
+        reach = max(rr for rr, zz in prof if abs(zz - z) <= band)
+        assert r <= reach

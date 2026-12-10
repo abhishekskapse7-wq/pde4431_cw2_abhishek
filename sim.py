@@ -129,7 +129,7 @@ class ShelfLoader:
         self.tip_dot = ax.plot([], [], [], "o", color=DARK, ms=6, zorder=9)[0]
         self.trail_line = ax.plot([], [], [], color="#2457d6", lw=1.0, alpha=0.7, zorder=5)[0]
         self.frame_quivers = []
-        self.ws_points = None
+        self.dome = []                    # workspace dome artists (built on first use)
 
     # -------------------------------------------------------------- control panel
     def _build_panel(self):
@@ -184,8 +184,9 @@ class ShelfLoader:
                fontsize=7.8, color="#555")
 
         f.text(0.012, 0.255, "View", fontsize=10, weight="bold", color="#444")
-        self.checks = CheckButtons(f.add_axes([0.012, 0.165, 0.235, 0.085]),
-                                   ["joint frames", "end-effector path", "workspace"], [False, True, False])
+        self.checks = CheckButtons(f.add_axes([0.012, 0.15, 0.235, 0.1]),
+                                   ["joint frames", "end-effector path", "workspace dome", "orbit view"],
+                                   [False, True, False, False])
         self.checks.on_clicked(self._on_check)
 
     def _build_readouts(self):
@@ -328,6 +329,10 @@ class ShelfLoader:
 
     def _tick(self):
         now = time.perf_counter()
+        if self.checks.get_status()[3]:                     # orbit view: camera circles the cell
+            self.ax.view_init(elev=self.ax.elev, azim=self.ax.azim + 0.8)
+            if not self.frames:
+                self.fig.canvas.draw_idle()
         if not self.frames or self.paused:
             self.wall = now
             return
@@ -436,6 +441,22 @@ class ShelfLoader:
         self.b_grip.label.set_text("Release cube" if self.grip else "Grab cube")
         self.refresh()
 
+    def _build_dome(self):
+        """Translucent dome = outer reach profile turned about the base axis over
+        the base joint range (the gap behind the robot is the base joint limit)."""
+        import numpy as np
+        prof = [(0.0, 0.0)] + R.workspace_profile() + [(0.0, R.H + R.L1 + R.D4 + R.STROKE)]
+        rr = np.array([p[0] for p in prof]); zz = np.array([p[1] for p in prof])
+        th = np.linspace(R.QMIN[0], R.QMAX[0], 61)
+        T, Rr = np.meshgrid(th, rr); _, Z = np.meshgrid(th, zz)
+        X, Y = Rr * np.cos(T), Rr * np.sin(T)
+        self.dome.append(self.ax.plot_surface(X, Y, Z, color="#6a4fd0", alpha=0.10, linewidth=0, zorder=1))
+        self.dome.append(self.ax.plot_wireframe(X, Y, Z, rstride=4, cstride=6, color="#6a4fd0",
+                                                linewidth=0.4, alpha=0.45, zorder=1))
+        # reach circle on the floor
+        self.dome.append(self.ax.plot(rr.max() * np.cos(th), rr.max() * np.sin(th), 0 * th,
+                                      color="#6a4fd0", lw=1.2, ls="--", zorder=1)[0])
+
     def show_graphs(self, _=None):
         """Joint positions and velocities over the last animated motion."""
         fr = self.last_frames
@@ -482,12 +503,19 @@ class ShelfLoader:
         return z
 
     def _on_check(self, label):
-        if label == "workspace":
-            if self.ws_points is None:
-                pts = R.workspace_points(2500)
-                xs, ys, zs = zip(*pts)
-                self.ws_points = self.ax.scatter(xs, ys, zs, s=1.5, c="#6a4fd0", alpha=0.25, zorder=1)
-            self.ws_points.set_visible(self.checks.get_status()[2])
+        if label == "workspace dome":
+            show = self.checks.get_status()[2]
+            if show and not self.dome:
+                self._build_dome()
+            for art in self.dome:
+                art.set_visible(show)
+            # zoom out so the whole dome fits, and back in when it is hidden
+            if show:
+                self.ax.set_xlim(-1.2, 1.2); self.ax.set_ylim(-1.2, 1.2); self.ax.set_zlim(0, 1.8)
+                self.ax.set_box_aspect((2.4, 2.4, 1.8), zoom=1.15)
+            else:
+                self.ax.set_xlim(-0.65, 1.0); self.ax.set_ylim(-0.8, 0.8); self.ax.set_zlim(0, 1.3)
+                self.ax.set_box_aspect((1.65, 1.6, 1.3), zoom=1.15)
         if label == "end-effector path":
             self.trail = []
         self.refresh()
