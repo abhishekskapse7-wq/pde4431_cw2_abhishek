@@ -5,7 +5,7 @@ This single Python file does ALL of the robotics:
     * standard Denavit-Hartenberg forward kinematics
     * inverse kinematics (closed form)
     * pick-and-place trajectory planning (quintic profiles + straight lines)
-    * collision checking: arm vs bookcase, floor, cubes and itself, using a
+    * collision checking: arm vs rack, floor, cubes and itself, using a
       geometric model that matches the 3D drawing
 It is pure Python (no numpy) so it runs on a PC (pytest) and inside the web page
 through Pyodide.  The JavaScript in the page only draws what this file returns.
@@ -13,7 +13,7 @@ through Pyodide.  The JavaScript in the page only draws what this file returns.
 Mechanical layout (like an industrial arm, base bolted to the floor)
 --------------------------------------------------------------------
 J1  base yaw        - the turret turns on a fixed pedestal
-J2  shoulder pitch  - 0.65 m above the floor
+J2  shoulder pitch  - 0.55 m above the floor
 J3  elbow pitch
 J4  telescopic forearm (PRISMATIC) - a three-stage telescope: an outer sleeve on
     the elbow and three nested tubes, the last one carrying the gripper.  Each
@@ -22,10 +22,10 @@ J4  telescopic forearm (PRISMATIC) - a three-stage telescope: an outer sleeve on
 
 Standard D-H  (T = Rz(theta) Tz(d) Tx(a) Rx(alpha))
  i  joint            type  theta        d            a      alpha   range
- 1  base yaw          R    th1          0.65         0      90      -170..170 deg
- 2  shoulder pitch    R    th2          0            0.40   0       -45..110 deg
+ 1  base yaw          R    th1          0.55         0      90      -170..170 deg
+ 2  shoulder pitch    R    th2          0            0.50   0       -45..120 deg
  3  elbow pitch       R    th3 + 90     0            0      90      -150..150 deg
- 4  telescopic arm    P    0            0.32 + d4    0      0       d4 = 0..0.375 m
+ 4  telescopic arm    P    0            0.40 + d4    0      0       d4 = 0..0.50 m
 (The +90 deg offset and alpha3 = 90 deg point z3 along the forearm, so the
  prismatic joint slides the gripper straight along the forearm.)
 """
@@ -37,27 +37,29 @@ import math
 DEG = math.pi / 180.0
 
 # ------------------------------------------------------------------ robot geometry
-H = 0.65             # m  shoulder height (d1)
-L1 = 0.40            # m  upper arm (a2)
-D4 = 0.32            # m  elbow -> tool point with the telescope fully retracted
-STROKE = 0.375       # m  telescope stroke (three stages of 0.125 m)
-PEDESTAL_R = 0.16    # m  radius of the fixed pedestal + turret
-PEDESTAL_TOP = 0.43  # m  top of the turret
-HOUSING = (0.13, 0.43, 0.74)   # m  shoulder housing on the turret: radius, bottom, top  # m  top of the turret (shoulder housing sits above it)
+H = 0.55             # m  shoulder height (d1)
+L1 = 0.50            # m  upper arm (a2)
+D4 = 0.40            # m  elbow -> tool point with the telescope fully retracted
+STROKE = 0.50        # m  telescope stroke (three stages of 1/3 each)
+PEDESTAL_R = 0.13    # m  radius of the fixed pedestal + turret
+PEDESTAL_TOP = 0.35  # m  top of the turret
+HOUSING = (0.12, 0.35, 0.64)   # m  shoulder housing on the turret: radius, bottom, top  # m  top of the turret (shoulder housing sits above it)
 CUBE = 0.06          # m  cube edge
 
 JOINTS = [
     # name,              type, theta,     d,   a,   alpha,     min,        max
     ("Base yaw",          "R", 0.0,       H,   0.0, 90 * DEG,  -170 * DEG, 170 * DEG),
-    ("Shoulder pitch",    "R", 0.0,       0.0, L1,  0.0,       -45 * DEG,  110 * DEG),
+    ("Shoulder pitch",    "R", 0.0,       0.0, L1,  0.0,       -45 * DEG,  120 * DEG),
     ("Elbow pitch",       "R", 90 * DEG,  0.0, 0.0, 90 * DEG,  -150 * DEG, 150 * DEG),
     ("Telescopic forearm", "P", 0.0,      D4,  0.0, 0.0,       0.0,        STROKE),
 ]
 N = len(JOINTS)
 QMIN = [j[6] for j in JOINTS]
 QMAX = [j[7] for j in JOINTS]
-HOME = [90 * DEG, 50 * DEG, -120 * DEG, 0.0]
+HOME = [90 * DEG, 90 * DEG, -90 * DEG, 0.0]   # classic "L" pose: upper arm up, forearm level
 VMAX = [60 * DEG, 50 * DEG, 70 * DEG, 0.25]        # joint speed limits
+ELBOW_BEND = 25 * DEG   # planned motions keep the elbow bent by at least this much
+                        # (theta3 <= -25 deg): a straight elbow is a singularity
 
 # collision model (sizes match the 3D drawing)
 R_UPPER = 0.055      # m  upper arm
@@ -68,36 +70,25 @@ SAFETY = 0.02        # m  minimum clearance for the arm
 GRIP_SAFETY = 0.005  # m  minimum clearance for the gripper and carried cube
 
 # ------------------------------------------------------------------ scene
-SHELF_FRONT, SHELF_BACK = 0.76, 1.06
-SHELF_HALF_W = 0.46
-PANEL = 0.025
-BOARD_TOPS = [0.20, 0.45, 0.70]
-TOP_CAP = 1.00
-SLOTS = [
-    (0.86, 0.24, BOARD_TOPS[0]),       # slot 1: low level, left
-    (0.86, 0.00, BOARD_TOPS[1]),       # slot 2: middle level, centre
-    (0.86, -0.24, BOARD_TOPS[2]),      # slot 3: top level, right
-]
-CUBE_R = 0.39
+# One stepped rack in front of the robot (+x): three open tiers side by side,
+# each at a different height.  Being open on top, every tier is loaded from
+# above, the way a pick-and-place cell loads a fixture.
+RACK_X = 0.55        # m  rack centre line, distance in front of the robot
+TIER = 0.28          # m  width and depth of each tier top
+TIER_TOPS = [0.20, 0.40, 0.60]     # tier surface heights (low, middle, high)
+TIER_Y = [0.28, 0.0, -0.28]        # left, centre, right
+SLOTS = [(RACK_X, TIER_Y[k], TIER_TOPS[k]) for k in range(3)]
+CUBE_R = 0.40
 CUBES_START = [(CUBE_R * math.cos(a * DEG), CUBE_R * math.sin(a * DEG), CUBE / 2)
                for a in (125, 165, -150)]
 CUBE_COLOURS = ["#e4572e", "#29a19c", "#f3a712"]
-PRE_R = 0.68         # m  tool point radius in front of a slot (gripper + cube outside the bookcase)
-RISE = 0.05          # m  gripper rises this far above the cube centre after releasing it
+HOVER = 0.12         # m  approach height above a grasp or place point
 
 
 def shelf_boxes():
-    f, b, w, t = SHELF_FRONT, SHELF_BACK, SHELF_HALF_W, PANEL
-    boxes = [
-        ("left side panel", (f, w - t, 0.0), (b, w, TOP_CAP)),
-        ("right side panel", (f, -w, 0.0), (b, -w + t, TOP_CAP)),
-        ("back panel", (b - t, -w, 0.0), (b, w, TOP_CAP)),
-        ("plinth", (f, -w, 0.0), (b, w, 0.06)),
-        ("top", (f, -w, TOP_CAP - t), (b, w, TOP_CAP)),
-    ]
-    for k, top in enumerate(BOARD_TOPS):
-        boxes.append((f"level {k + 1} board", (f, -w, top - t), (b, w, top)))
-    return boxes
+    h = TIER / 2
+    return [(f"tier {k + 1}", (RACK_X - h, TIER_Y[k] - h, 0.0), (RACK_X + h, TIER_Y[k] + h, TIER_TOPS[k]))
+            for k in range(3)]
 
 
 BOXES = shelf_boxes()
@@ -160,6 +151,12 @@ def skeleton(q):
 
 def within_limits(q, tol=1e-9):
     return all(QMIN[i] - tol <= q[i] <= QMAX[i] + tol for i in range(N))
+
+
+def elbow_bent(q):
+    """True when the elbow is clearly bent the 'elbow-up' way, away from the
+    straight-arm singularity (theta3 = 0)."""
+    return q[2] <= -ELBOW_BEND + 1e-9
 
 
 def approach_angle(q):
@@ -402,40 +399,28 @@ def _line_qs(p0, p1, phd, prefer_d, n=8):
     return out
 
 
-def shelf_pose(i, cubes=None):
-    """Choose the approach angle for slot i: the gripper enters along a straight
-    horizontal line, lowers the cube, rises and leaves the same way.  Every
-    candidate angle (and both IK branches) is checked for collisions along the
-    whole path; the one with the largest clearance wins.
-    Returns (phi_deg, q_outside, q_inside) or None."""
+def place_pose(i, cubes=None):
+    """Choose the gripper angle for placing on tier i.  The cube is carried at
+    the transit height above the rack, then lowered in a straight vertical line
+    and released.  Straight down (-90 deg) is preferred because then ONLY the
+    telescope moves; otherwise the steepest angle that keeps the elbow bent and
+    every pose collision-free is used.  Returns (phi_deg, q_transit) or None."""
     sx, sy, sz = SLOTS[i]
-    ang = math.atan2(sy, sx)
-    hover = [sx, sy, sz + CUBE / 2 + 0.015]
-    pre = [PRE_R * math.cos(ang), PRE_R * math.sin(ang), hover[2]]
-    rise = [sx, sy, sz + CUBE / 2 + RISE]
-    rise_out = [pre[0], pre[1], rise[2]]
+    top = [sx, sy, sz + CUBE / 2 + HOVER]
+    put = [sx, sy, sz + CUBE / 2]
     others = [c for k, c in enumerate(cubes or []) if k != i]
-    best = None
-    for phd in range(-60, 21, 2):
+    for phd in range(-90, -29, 2):
         for pd in (D4, D4 + STROKE):
-            q_out = ik_approach(*pre, phd, prefer_d=pd)
-            if q_out is None:
+            q_top = ik_approach(*top, phd, prefer_d=pd)
+            if q_top is None:
                 continue
-            ins = _line_qs(pre, hover, phd, q_out[3] + D4)
-            if ins is None:
+            down = _line_qs(top, put, phd, q_top[3] + D4, 12)
+            if down is None or not all(elbow_bent(q) for q in down):
                 continue
-            down = _line_qs(hover, [sx, sy, sz + CUBE / 2], phd, ins[-1][3] + D4, 2)
-            up = _line_qs([sx, sy, sz + CUBE / 2], rise, phd, ins[-1][3] + D4, 2)
-            if down is None or up is None:
-                continue
-            outl = _line_qs(rise, rise_out, phd, up[-1][3] + D4)
-            if outl is None:
-                continue
-            m = min([check(q, True, others)["margin"] for q in ins + down] +
-                    [check(q, False, others)["margin"] for q in up + outl])
-            if m >= 0 and (best is None or m > best[0]):
-                best = (m, phd, q_out, ins[-1])
-    return None if best is None else best[1:]
+            if all(check(q, True, others)["safe"] for q in down) and \
+               all(check(q, False, cubes or [], {i})["safe"] for q in down):
+                return phd, q_top
+    return None
 
 
 class Planner:
@@ -454,6 +439,8 @@ class Planner:
             rep = check(q, carry is not None, self.cubes, skip)
             if not rep["safe"] and not self.problems:
                 self.problems.append(f"{label}: {rep['worst']} ({rep['margin'] * 1000:.0f} mm)")
+            if not elbow_bent(q) and not self.problems:
+                self.problems.append(f"{label}: elbow too close to straight ({q[2] / DEG:.0f} deg)")
             self.frames.append({
                 "q": [round(v, 6) for v in q],
                 "cubes": [[round(v, 5) for v in c] for c in self.cubes],
@@ -484,48 +471,53 @@ class Planner:
     def hold(self, label, grip, carry=None, touching=None, n=10):
         self._emit([self.q] * n, label, carry, grip, touching)
 
+    def fold(self, label):
+        """Retract the arm to the folded home shape at the current base angle
+        (a safe pose for large base rotations), if it is not already folded."""
+        q = [self.q[0]] + HOME[1:]
+        if max(abs(a - b) for a, b in zip(q, self.q)) > 1e-6:
+            self.joint_to(q, label)
+
     def pick_and_place(self, i):
         n = i + 1
         cx, cy, cz = self.cubes[i]
         sx, sy, sz = SLOTS[i]
-        sp = shelf_pose(i, self.cubes)
-        if sp is None:
-            raise ValueError(f"no safe way into slot {n}")
-        phd, q_out, q_in = sp
+        pp = place_pose(i, self.cubes)
+        if pp is None:
+            raise ValueError(f"no safe way to place cube {n} on tier {n}")
+        phd, q_top = pp
         cube_ang = math.atan2(cy, cx)
         slot_ang = math.atan2(sy, sx)
 
-        # 1. pick: gripper pointing down above the cube; the telescope alone
-        #    lowers the gripper onto the cube and lifts it again
+        # 1. pick: forearm pointing straight down above the cube; the telescope
+        #    alone lowers the gripper onto the cube and lifts it again
         q_grasp = ik_approach(cx, cy, cz, -90, prefer_d=D4 + STROKE)
-        if q_grasp is None:
+        if q_grasp is None or not elbow_bent(q_grasp):
             raise ValueError(f"cube {n} is out of reach")
-        q_above = q_grasp[:3] + [q_grasp[3] - 0.15]
+        q_above = q_grasp[:3] + [q_grasp[3] - HOVER]
+        self.fold(f"Pick {n}: fold arm to the safe pose")
         self.turn_base(cube_ang, f"Pick {n}: turn to cube {n}")
         self.joint_to(q_above, f"Pick {n}: move above cube {n}")
-        self.telescope_to(q_grasp[3], f"Pick {n}: extend telescope down to the cube (prismatic only)",
-                          touching=i, v=0.08)
+        self.telescope_to(q_grasp[3], f"Pick {n}: extend telescope down to the cube", touching=i, v=0.08)
         self.hold(f"Pick {n}: close gripper", True, touching=i)
-        self.telescope_to(q_above[3], f"Pick {n}: retract telescope to lift (prismatic only)", i, True, v=0.08)
+        self.telescope_to(q_above[3], f"Pick {n}: retract telescope to lift the cube", i, True, v=0.08)
 
-        # 2. transfer: shape the arm for the level in free space behind the robot,
-        #    then turn ONLY the base towards the bookcase
-        self.joint_to([cube_ang] + q_out[1:], f"Place {n}: set arm angle for level {n}", i, True)
-        self.turn_base(slot_ang, f"Place {n}: turn to face slot {n}", i, True)
+        # 2. transfer: shape the arm for the tier while still behind the robot,
+        #    then turn ONLY the base, so the cube swings in above its tier
+        self.joint_to([cube_ang] + q_top[1:], f"Place {n}: set arm for tier {n}", i, True)
+        self.turn_base(slot_ang, f"Place {n}: turn to tier {n}", i, True)
 
-        # 3. place: straight in at a constant gripper angle, lower, release,
-        #    rise and straight back out
-        ang = slot_ang
-        pre = [PRE_R * math.cos(ang), PRE_R * math.sin(ang)]
-        self.line_to([sx, sy, sz + CUBE / 2 + 0.015], phd, f"Place {n}: slide into level {n}", i, True, v=0.10)
-        self.line_to([sx, sy, sz + CUBE / 2], phd, f"Place {n}: lower cube onto the shelf", i, True)
+        # 3. place: straight down onto the tier, release, straight back up
+        lower = "extend telescope down onto tier" if phd == -90 else "lower cube onto tier"
+        self.line_to([sx, sy, sz + CUBE / 2], phd, f"Place {n}: {lower} {n}", i, True, v=0.10)
         self.hold(f"Place {n}: open gripper", False, touching=i)
-        self.line_to([sx, sy, sz + CUBE / 2 + RISE], phd, f"Place {n}: lift gripper clear of the cube", touching=i)
-        self.line_to([pre[0], pre[1], sz + CUBE / 2 + RISE], phd, f"Place {n}: withdraw from the bookcase", v=0.10)
+        self.line_to([sx, sy, sz + CUBE / 2 + HOVER], phd, f"Place {n}: rise clear of the cube", v=0.10, touching=i)
 
     def home(self, carry=None):
         grip = carry is not None
-        self.turn_base(HOME[0], "Return home: turn base away from the bookcase", carry, grip)
+        if carry is None:
+            self.fold("Return home: fold arm")
+        self.turn_base(HOME[0], "Return home: turn base", carry, grip)
         self.joint_to(HOME, "Return home: fold the arm", carry, grip)
 
 
@@ -543,6 +535,7 @@ def _result(p, what):
 def api_scene():
     return json.dumps({
         "boxes": [{"name": n, "lo": lo, "hi": hi} for n, lo, hi in BOXES],
+        "rack": {"x": RACK_X, "tier": TIER, "tops": TIER_TOPS, "ys": TIER_Y},
         "slots": SLOTS, "cubes": CUBES_START, "cube": CUBE, "colours": CUBE_COLOURS,
         "home": HOME, "qmin": QMIN, "qmax": QMAX,
         "joints": [{"name": j[0], "type": j[1]} for j in JOINTS],
@@ -616,7 +609,7 @@ def api_workspace(n=3000):
 if __name__ == "__main__":
     print("home safe:", check(HOME, False, CUBES_START)["safe"])
     for i in range(3):
-        print("slot", i + 1, "approach:", shelf_pose(i, CUBES_START))
+        print("tier", i + 1, "place angle:", (place_pose(i, CUBES_START) or [None])[0])
     plan = json.loads(api_plan("[0,1,2]", json.dumps(HOME), json.dumps(CUBES_START)))
     if plan["ok"]:
         print("plan ok: %.1f s, minimum arm clearance %.0f mm" % (plan["duration"], plan["min_gap"] * 1000))
