@@ -206,8 +206,6 @@ class Simulation:
         self.table.auto_set_font_size(False); self.table.set_fontsize(10); self.table.scale(1, 1.55)
         for col in range(5):
             self.table[0, col].get_text().set_weight("bold")
-        fig.text(x0, 0.075, "Standard DH:  Aᵢ = RotZ(θᵢ) · TransZ(dᵢ) · TransX(aᵢ) · RotX(αᵢ)      "
-                 "blue = joint variable", fontsize=8.5)
 
         # The constant entries are written once. The 4 joint variables (θ1-θ3 and
         # d4 = 0.28 + q4) are separate labels placed over their cells, so only those
