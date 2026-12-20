@@ -47,3 +47,29 @@ def test_jacobian_against_small_steps():
         dq = np.zeros(4); dq[i] = 1e-6
         numeric = (rb.end_effector(q + dq) - rb.end_effector(q - dq)) / 2e-6
         assert np.allclose(numeric, J[:, i], atol=1e-5)
+
+
+def test_move_l_is_a_straight_line_and_move_j_is_not():
+    # the move into slot 2 of the bookcase
+    sx, sy, level, angle, elbow = rb.SLOTS[1]
+    hover = level + rb.CUBE / 2 + 0.015
+    q0 = rb.inverse_kinematics(rb.READY_RADIUS, 0.0, hover, angle, elbow)
+    target = np.array([sx, sy, hover])
+    start = rb.end_effector(q0)
+    # MoveL: every point lies on the line from start to target
+    for q in rb.move_l(q0, target, angle, elbow, 1.0):
+        p = rb.end_effector(q)
+        off_line = np.linalg.norm(np.cross(p - start, target - start)) / np.linalg.norm(target - start)
+        assert off_line < 1e-9
+    # MoveJ to the same end pose: the end effector leaves the straight line
+    q1 = rb.inverse_kinematics(*target, angle, elbow)
+    worst = max(np.linalg.norm(np.cross(rb.end_effector(q) - start, target - start)) / np.linalg.norm(target - start)
+                for q in rb.move_j(q0, q1, 1.0))
+    assert worst > 1e-3
+
+
+def test_pick_down_move_only_uses_the_telescope():
+    frames = rb.plan_pick_and_place(0, rb.HOME, rb.CUBES)
+    down = np.array([f["q"] for f in frames if "straight down to the cube" in f["step"]])
+    assert np.allclose(down[:, :3], down[0, :3])       # joints 1-3 stay still
+    assert np.ptp(down[:, 3]) > 0.1                     # joint 4 (telescope) does the moving

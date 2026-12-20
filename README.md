@@ -48,14 +48,14 @@ The end effector position is the last column of ⁰T₄ = ⁰T₁ · ¹T₂ · �
 * **Bookcase:** one unit in front of the robot (front face at x = 0.76 m), with levels at 0.20 m, 0.45 m and 0.70 m.
 * **Slots:** cube 1 goes to the low level on the left, cube 2 to the middle level in the centre, and cube 3 to the top level on the right.
 
-Steps for each cube:
-1. Turn the base towards the cube.
-2. Move above it with the forearm pointing straight down.
-3. Extend the telescope down to the cube, grab it, and pull the telescope back in to lift it. Only joint 4 moves for this.
-4. Set the arm up for the shelf level, then turn the base to face the slot. The elbow stays bent upwards the whole time (between 35° and 120°), so the arm never flips or straightens out, just like a normal industrial arm.
-5. Slide into the shelf in a straight line, lower the cube, let go, lift off and back out.
+Steps for each cube (J = joint motion, L = linear motion):
+1. **MoveJ:** turn the base towards the cube.
+2. **MoveJ:** go to a point 15 cm above the cube, with the forearm pointing straight down.
+3. **MoveL:** go straight down to the cube, grab it, then go straight back up. Because the forearm is vertical, only the telescope (joint 4) moves.
+4. **MoveJ:** set the arm up for the shelf level, then turn the base to face the slot. The elbow stays bent upwards the whole time (between 35° and 120°), so the arm never flips or straightens out, just like a normal industrial arm.
+5. **MoveL:** slide into the shelf, lower the cube, let go, lift off and back out, all in straight lines.
 
-At the end, the arm goes back to its home position.
+At the end, a **MoveJ** takes the arm back to its home position.
 
 ## How it works (robot.py)
 
@@ -64,8 +64,10 @@ At the end, the arm goes back to its home position.
   * The base angle comes from atan2(y, x).
   * From the side, the elbow has to lie on the line back from the target along the forearm, and also 0.45 m from the shoulder. This gives a quadratic equation for the forearm length.
   * θ₂, θ₃ and d₄ follow from that length.
-* **Smooth motion:** every move follows a quintic (5th-order) curve, so speed and acceleration start and finish at zero, with no jerks.
-* **Straight lines:** for the moves into and out of the shelf, inverse kinematics is solved at every frame, so the end effector travels in a straight line.
+* **Joint and linear motions:** the program uses the same two motion types as an industrial robot:
+  * **MoveJ** (`move_j`): every joint goes from its start value to its end value at the same time. It's quick and simple, but the end effector follows a curve. It's used for the big moves in open space.
+  * **MoveL** (`move_l`): the end effector goes in a straight line, with inverse kinematics solved at every frame. It's used near the cubes and inside the bookcase, where the path matters.
+* **Smooth motion:** both kinds follow a quintic (5th-order) curve, so speed and acceleration start and finish at zero, with no jerks.
 
 ## Running it
 
@@ -76,8 +78,9 @@ python simulation.py
 
 * **Pick 1 / Pick 2 / Pick 3:** animate one cube going to its shelf. **Run all** does all three.
 * **Sliders:** move each joint yourself (forward kinematics). The D-H table and the end effector position update live.
-* **x, y, z + Go:** type a point and the robot moves its end effector there (inverse kinematics). The answer is checked with forward kinematics, and the error is shown.
-* **Joint graphs:** plots how each joint moved during the last run.
+* **x, y, z + MoveJ / MoveL:** type a point and the robot moves its end effector there (inverse kinematics), with either a joint motion or a straight line. Try both to the same point to see the difference. The answer is checked with forward kinematics, and the error is shown.
+* **Path colours:** the end-effector path is drawn as grey dashes for MoveJ and solid green for MoveL. The step shown under the buttons also says which motion is running.
+* **Joint graphs:** plots how each joint moved during the last run. The green bands mark the MoveL parts.
 * **Workspace:** shows dots for the points the end effector can reach.
 * **Reset:** puts the cubes back and the robot home.
 
@@ -87,7 +90,7 @@ Tests: `pytest`
 
 * An animated pick-and-place for all three cubes
 * Closed-form inverse kinematics, with the answer checked using forward kinematics
-* Smooth quintic motion, plus straight-line moves into the shelves
+* Joint (MoveJ) and linear (MoveL) motions, as on a real industrial robot, all with smooth quintic timing
 * Telescope-only lifting: only the prismatic joint moves when picking a cube up
 * Joint graphs and a workspace plot
 * The Jacobian and a manipulability value, which shows how freely the arm can move and drops to 0 at a singularity

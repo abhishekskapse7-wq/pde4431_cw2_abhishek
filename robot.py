@@ -10,7 +10,7 @@ The robot has 4 joints:
 Everything here is worked out from the D-H table:
     forward kinematics  -> where the end effector is for given joint values
     inverse kinematics  -> which joint values put the end effector at a point
-    path planning       -> smooth joint motion for each pick-and-place
+    path planning       -> joint (MoveJ) and linear (MoveL) motions for each pick-and-place
 """
 
 import numpy as np
@@ -210,16 +210,24 @@ def quintic(s):
     return 10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5
 
 
-def joint_move(q_start, q_end, seconds):
-    """All joints move together from q_start to q_end."""
+# Two kinds of motion, the same as on an industrial robot:
+#   MoveJ (joint motion)  - every joint goes from its start to its end value
+#                           together. Quick and simple, but the end effector
+#                           follows a curve. Used for the big moves in open space.
+#   MoveL (linear motion) - the end effector goes in a straight line. Inverse
+#                           kinematics is solved at every step. Used close to the
+#                           cubes and the shelves, where the path really matters.
+
+def move_j(q_start, q_end, seconds):
+    """MoveJ: interpolate the joint values from q_start to q_end."""
     q_start, q_end = np.array(q_start), np.array(q_end)
     steps = max(2, int(seconds / DT))
     return [q_start + quintic(k / steps) * (q_end - q_start) for k in range(1, steps + 1)]
 
 
-def straight_line(q_start, target, approach_deg, elbow, seconds):
-    """The end effector travels in a straight line to target, keeping the same
-    approach angle.  Inverse kinematics is solved at every step."""
+def move_l(q_start, target, approach_deg, elbow, seconds):
+    """MoveL: the end effector travels in a straight line to target, keeping
+    the same approach angle."""
     start = end_effector(q_start)
     target = np.array(target)
     steps = max(2, int(seconds / DT))
@@ -228,8 +236,26 @@ def straight_line(q_start, target, approach_deg, elbow, seconds):
         point = start + quintic(k / steps) * (target - start)
         q = inverse_kinematics(*point, approach_deg, elbow)
         if q is None:
-            raise ValueError(f"straight line leaves the workspace at {np.round(point, 3)}")
+            raise ValueError(f"the straight line leaves the workspace at {np.round(point, 3)}")
         path.append(np.array(q))
+    return path
+
+
+def move_l_free(q_start, target, seconds):
+    """MoveL for a typed target: the end effector still goes in a straight line,
+    but the forearm angle may change along the way.  At each step we take the
+    IK answer closest to the previous one, so the arm moves smoothly."""
+    start = end_effector(q_start)
+    target = np.array(target)
+    steps = max(2, int(seconds / DT))
+    path, q_prev = [], np.array(q_start, dtype=float)
+    for k in range(1, steps + 1):
+        point = start + quintic(k / steps) * (target - start)
+        q = inverse_kinematics_any(*point, q_prev)
+        if q is None or np.max(np.abs(np.array(q) - q_prev)) > 15 * DEG:
+            raise ValueError(f"the straight line can't be followed at {np.round(point, 3)}")
+        q_prev = np.array(q)
+        path.append(q_prev)
     return path
 
 
@@ -237,20 +263,23 @@ def plan_pick_and_place(i, q_now, cubes):
     """Every frame of one pick-and-place: cube i goes from the floor to slot i.
 
     Each frame is a dict with the joint values, all cube positions, which cube
-    is being carried and a short description of the step.
+    is being carried, the motion type (MoveJ / MoveL) and a short description.
     """
     cubes = [np.array(c, dtype=float) for c in cubes]
     frames = []
     q = np.array(q_now, dtype=float)
 
-    def add(path, text, carrying=None):
+    def add(motion, path, text, carrying=None):
         nonlocal q
         for qq in path:
             if carrying is not None:
                 cubes[carrying] = end_effector(qq)       # cube moves with the end effector
-            frames.append({"q": qq, "cubes": [c.copy() for c in cubes],
-                           "carrying": carrying, "step": text})
+            frames.append({"q": qq, "cubes": [c.copy() for c in cubes], "carrying": carrying,
+                           "motion": motion, "step": f"{motion}  {text}"})
         q = path[-1]
+
+    def wait(text):
+        add("Wait", [q] * 10, text)
 
     cx, cy, cz = cubes[i]
     sx, sy, level, approach, elbow = SLOTS[i]
@@ -259,14 +288,16 @@ def plan_pick_and_place(i, q_now, cubes):
     # --- 1. pick the cube up from the floor -------------------------------
     grab = inverse_kinematics(cx, cy, cz, -90)          # forearm pointing straight down
     above = grab.copy()
-    above[3] -= 0.15                                     # telescope pulled in 15 cm
+    above[3] -= 0.15                                     # 15 cm above the cube
 
     turn = q.copy(); turn[0] = grab[0]
-    add(joint_move(q, turn, 1.5), f"Pick {n}: turn the base towards cube {n}")
-    add(joint_move(q, above, 2.0), f"Pick {n}: move above the cube")
-    add(joint_move(q, grab, 1.5), f"Pick {n}: extend the telescope down (only joint 4 moves)")
-    add([q] * 10, f"Pick {n}: grab the cube")
-    add(joint_move(q, above, 1.5), f"Pick {n}: pull the telescope in to lift (only joint 4 moves)", i)
+    add("MoveJ", move_j(q, turn, 1.5), f"Pick {n}: turn the base towards cube {n}")
+    add("MoveJ", move_j(q, above, 2.0), f"Pick {n}: go to the point above the cube")
+    # straight down onto the cube - with the forearm vertical this is done by the
+    # telescope alone (joint 4), the other joints stay still
+    add("MoveL", move_l(q, [cx, cy, cz], -90, "up", 1.5), f"Pick {n}: straight down to the cube")
+    wait(f"Pick {n}: grab the cube")
+    add("MoveL", move_l(q, [cx, cy, cz + 0.15], -90, "up", 1.5), f"Pick {n}: straight up, lifting the cube", i)
 
     # --- 2. carry it round to the bookcase --------------------------------
     # set the arm's shape while still facing away from the bookcase,
@@ -276,26 +307,26 @@ def plan_pick_and_place(i, q_now, cubes):
     ready = [READY_RADIUS * np.cos(angle), READY_RADIUS * np.sin(angle), hover]
     q_ready = inverse_kinematics(*ready, approach, elbow)
     shaped = np.array(q_ready); shaped[0] = q[0]
-    add(joint_move(q, shaped, 2.5), f"Place {n}: set the arm for level {n}", i)
-    add(joint_move(q, q_ready, 2.5), f"Place {n}: turn to face slot {n}", i)
+    add("MoveJ", move_j(q, shaped, 2.5), f"Place {n}: set the arm for level {n}", i)
+    add("MoveJ", move_j(q, q_ready, 2.5), f"Place {n}: turn to face slot {n}", i)
 
     # --- 3. put it on the shelf -------------------------------------------
-    add(straight_line(q, [sx, sy, hover], approach, elbow, 2.5), f"Place {n}: slide into level {n}", i)
-    add(straight_line(q, [sx, sy, level + CUBE / 2], approach, elbow, 1.0), f"Place {n}: lower the cube", i)
-    add([q] * 10, f"Place {n}: let go")
+    add("MoveL", move_l(q, [sx, sy, hover], approach, elbow, 2.5), f"Place {n}: slide into level {n}", i)
+    add("MoveL", move_l(q, [sx, sy, level + CUBE / 2], approach, elbow, 1.0), f"Place {n}: lower the cube onto the shelf", i)
+    wait(f"Place {n}: let go")
     up = level + CUBE / 2 + 0.05                         # 5 cm above the cube before backing out
-    add(straight_line(q, [sx, sy, up], approach, elbow, 1.0), f"Place {n}: lift off the cube")
-    add(straight_line(q, [ready[0], ready[1], up], approach, elbow, 2.5), f"Place {n}: back out of the bookcase")
+    add("MoveL", move_l(q, [sx, sy, up], approach, elbow, 1.0), f"Place {n}: lift off the cube")
+    add("MoveL", move_l(q, [ready[0], ready[1], up], approach, elbow, 2.5), f"Place {n}: back out of the bookcase")
     return frames
 
 
 def plan_home(q_now, cubes):
-    """Turn the base back first, then fold the arm into the home pose."""
+    """MoveJ back home: turn the base first, then fold the arm."""
     q = np.array(q_now, dtype=float)
     turn = q.copy(); turn[0] = HOME[0]
-    path = joint_move(q, turn, 2.0) + joint_move(turn, HOME, 2.0)
-    return [{"q": qq, "cubes": [np.array(c) for c in cubes], "carrying": None, "step": "Going home"}
-            for qq in path]
+    path = move_j(q, turn, 2.0) + move_j(turn, HOME, 2.0)
+    return [{"q": qq, "cubes": [np.array(c) for c in cubes], "carrying": None,
+             "motion": "MoveJ", "step": "MoveJ  going home"} for qq in path]
 
 
 # ---------------------------------------------------------------------------

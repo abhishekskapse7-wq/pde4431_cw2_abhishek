@@ -7,7 +7,8 @@ What you can do in the window:
   * Pick 1 / Pick 2 / Pick 3   animate one cube going from the floor to its shelf
   * Run all                    do all three in a row
   * sliders                    move each joint yourself (forward kinematics)
-  * x, y, z box + Go           send the end effector to a point (inverse kinematics)
+  * x, y, z box + MoveJ/MoveL  send the end effector to a point (inverse kinematics),
+                               either with a joint motion or in a straight line
   * Joint graphs               plot how every joint moved during the last run
   * Workspace                  show the points the end effector can reach
 The D-H table on the right updates live as the robot moves.
@@ -47,7 +48,8 @@ class Simulation:
         self.cubes = [np.array(c) for c in rb.CUBES]            # current cube positions
         self.queue = []          # frames still to be played
         self.last_run = []       # frames of the last run (for the joint graphs)
-        self.trail = []          # recent end-effector positions
+        self.trail = []          # recent end-effector positions and their motion type
+        self.motion = "MoveJ"    # motion type of the current frame
         self.updating_sliders = False
         self.last_time = time.time()
 
@@ -100,7 +102,9 @@ class Simulation:
         self.rev_joints = ax.plot([], [], [], "o", color="white", mec="k", mew=2, ms=10, zorder=7)[0]
         self.pris_joint = ax.plot([], [], [], "s", color="white", mec="#f08a24", mew=2, ms=9, zorder=7)[0]
         self.tip = ax.plot([], [], [], "o", color="k", ms=5, zorder=8)[0]
-        self.path = ax.plot([], [], [], color="#2457d6", lw=1, alpha=0.6, zorder=4)[0]
+        # end-effector path, drawn in two colours: joint motions and linear motions
+        self.path_j = ax.plot([], [], [], color="#8a8f98", lw=1.2, ls="--", zorder=4)[0]
+        self.path_l = ax.plot([], [], [], color="#1f9d55", lw=2, zorder=4)[0]
         self.workspace = None
 
     # ------------------------------------------------------------------ controls
@@ -137,9 +141,11 @@ class Simulation:
             s.on_changed(lambda value, i=i: self.slider_moved(i, value))
             self.sliders.append(s)
 
-        # end-effector target (inverse kinematics)
-        self.target_box = TextBox(fig.add_axes([0.72, 0.52, 0.16, 0.035]), "x, y, z  ", initial="0.5, 0.3, 0.6")
-        button([0.89, 0.52, 0.07, 0.035], "Go", self.go_to_target)
+        # end-effector target (inverse kinematics) - reach it with MoveJ or MoveL
+        self.target_box = TextBox(fig.add_axes([0.72, 0.52, 0.12, 0.035]), "x, y, z  ", initial="0.5, 0.3, 0.6")
+        button([0.85, 0.52, 0.055, 0.035], "MoveJ", lambda e: self.go_to_target("MoveJ"))
+        button([0.91, 0.52, 0.055, 0.035], "MoveL", lambda e: self.go_to_target("MoveL"))
+        fig.text(0.02, 0.03, "path:  - - -  MoveJ (joint motion)      ——  MoveL (linear motion)", fontsize=9)
 
         self.message = fig.text(0.64, 0.475, "", fontsize=9.5, color="#1f6f3f")
 
@@ -162,9 +168,16 @@ class Simulation:
         self.pris_joint.set_data_3d(pts[3:4, 0], pts[3:4, 1], pts[3:4, 2])
         self.tip.set_data_3d(pts[4:, 0], pts[4:, 1], pts[4:, 2])
 
-        self.trail = (self.trail + [pts[4]])[-300:]
-        tr = np.array(self.trail)
-        self.path.set_data_3d(tr[:, 0], tr[:, 1], tr[:, 2])
+        # remember where the end effector went and with which kind of motion
+        self.trail = (self.trail + [(pts[4], self.motion)])[-400:]
+        for line, kind in ((self.path_j, "MoveJ"), (self.path_l, "MoveL")):
+            xs, ys, zs = [], [], []
+            for p, m in self.trail:
+                if m == kind:
+                    xs.append(p[0]); ys.append(p[1]); zs.append(p[2])
+                else:                                # gap in the line between segments
+                    xs.append(np.nan); ys.append(np.nan); zs.append(np.nan)
+            line.set_data_3d(np.array(xs), np.array(ys), np.array(zs))
 
         for art, c in zip(self.cube_art, self.cubes):
             art.set_verts(cube_faces(c))
@@ -207,6 +220,7 @@ class Simulation:
                 frame = self.queue.pop(0)
             self.q = frame["q"]
             self.cubes = frame["cubes"]
+            self.motion = frame["motion"]
             self.say(frame["step"])
             self.redraw()
             if not self.queue:
@@ -249,7 +263,10 @@ class Simulation:
         self.say(f"Joint {i + 1} moved - forward kinematics")
         self.redraw()
 
-    def go_to_target(self, _event=None):
+    def go_to_target(self, motion):
+        """Move the end effector to the typed point.
+        MoveJ: solve IK once for the target, then interpolate the joints.
+        MoveL: go there in a straight line, solving IK at every step."""
         if self.queue:
             return
         try:
@@ -257,15 +274,24 @@ class Simulation:
         except ValueError:
             self.say("Type the target as   x, y, z   in metres", False)
             return
-        q = rb.inverse_kinematics_any(x, y, z, self.q)
-        if q is None:
-            self.say(f"({x}, {y}, {z}) is out of reach", False)
-            return
+
+        if motion == "MoveJ":
+            q = rb.inverse_kinematics_any(x, y, z, self.q)
+            if q is None:
+                self.say(f"({x}, {y}, {z}) is out of reach", False)
+                return
+            path = rb.move_j(self.q, q, 2.0)
+        else:
+            try:
+                path = rb.move_l_free(self.q, [x, y, z], 2.5)
+            except ValueError:
+                self.say(f"No straight line from here to ({x}, {y}, {z}) - try MoveJ", False)
+                return
+            q = path[-1]
+
         error = np.linalg.norm(rb.end_effector(q) - [x, y, z]) * 1000    # check IK with FK
-        path = rb.joint_move(self.q, q, 2.0)
-        self.queue = [{"q": qq, "cubes": self.cubes, "step":
-                       f"Inverse kinematics: moving to ({x}, {y}, {z}), FK check error {error:.4f} mm"}
-                      for qq in path]
+        text = f"{motion}  to ({x}, {y}, {z})  -  IK checked with FK, error {error:.4f} mm"
+        self.queue = [{"q": qq, "cubes": self.cubes, "motion": motion, "step": text} for qq in path]
         self.last_run = list(self.queue)
 
     # ------------------------------------------------------------------ extras
@@ -287,14 +313,20 @@ class Simulation:
         fig, axes = plt.subplots(4, 1, figsize=(8, 8), sharex=True)
         fig.suptitle("Joint values during the last run")
         labels = ["θ1 base (°)", "θ2 shoulder (°)", "θ3 elbow (°)", "d4 telescope (m)"]
+        linear = [f["motion"] == "MoveL" for f in self.last_run]
         for i, axis in enumerate(axes):
             values = q[:, i] / rb.DEG if i < 3 else q[:, i]
             axis.plot(t, values, color="#f08a24" if i == 3 else "#2457d6")
+            # green bands = MoveL (linear) parts, the rest is MoveJ
+            axis.fill_between(t, 0, 1, where=linear, color="#1f9d55", alpha=0.12,
+                              transform=axis.get_xaxis_transform(), lw=0)
             axis.set_ylabel(labels[i])
             axis.grid(alpha=0.3)
+        axes[0].set_title("green bands = MoveL (linear), white = MoveJ (joint)", fontsize=9)
         axes[-1].set_xlabel("time (s)")
         fig.tight_layout()
         fig.show()
+        return fig
 
 
 if __name__ == "__main__":
