@@ -12,11 +12,20 @@ def test_four_joints_one_prismatic():
     assert np.isclose(rb.dh_table([0, 0, 0, 0.2])[3][2] - rb.dh_table([0, 0, 0, 0.1])[3][2], 0.1)
 
 
+def test_standard_dh_one_variable_per_row_no_offsets():
+    q1, q2 = [0.1, 0.2, 0.3, 0.05], [0.4, 0.6, 0.8, 0.25]
+    for i, (r1, r2) in enumerate(zip(rb.dh_table(q1), rb.dh_table(q2))):
+        changed = [k for k in range(4) if not np.isclose(r1[k], r2[k])]
+        assert changed == ([3] if i < 3 else [2])          # theta for revolute, d for prismatic
+        if i < 3:
+            assert np.isclose(r1[3], q1[i])                 # theta is the joint value itself
+
+
 def test_forward_kinematics_by_hand():
-    # arm stretched out straight along x
-    assert np.allclose(rb.end_effector([0, 0, 0, 0.1]), [rb.UPPER_ARM + rb.FOREARM_MIN + 0.1, 0, rb.BASE_HEIGHT])
-    # forearm pointing straight down
-    assert np.allclose(rb.end_effector([0, 0, -np.pi / 2, 0]), [rb.UPPER_ARM, 0, rb.BASE_HEIGHT - rb.FOREARM_MIN])
+    # theta3 = 90 deg: arm stretched out straight along x
+    assert np.allclose(rb.end_effector([0, 0, np.pi / 2, 0.1]), [rb.UPPER_ARM + rb.FOREARM_MIN + 0.1, 0, rb.BASE_HEIGHT])
+    # theta3 = 0: forearm pointing straight down
+    assert np.allclose(rb.end_effector([0, 0, 0, 0]), [rb.UPPER_ARM, 0, rb.BASE_HEIGHT - rb.FOREARM_MIN])
 
 
 def test_inverse_kinematics_round_trip():

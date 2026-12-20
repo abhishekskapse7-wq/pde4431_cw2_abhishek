@@ -218,7 +218,7 @@ class Simulation:
 
         x, y, z = pts[4]
         self.info.set_text(f"end effector:  x = {x:.3f}   y = {y:.3f}   z = {z:.3f} m\n"
-                           f"forearm angle: {(self.q[1] + self.q[2]) / rb.DEG:.1f}°\n"
+                           f"forearm angle: {(self.q[1] + self.q[2]) / rb.DEG - 90:.1f}°\n"
                            f"manipulability: {rb.manipulability(self.q):.3f}")
 
         # sliders are only updated when the robot isn't playing a motion

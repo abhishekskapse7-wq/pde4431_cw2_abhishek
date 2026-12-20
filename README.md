@@ -29,15 +29,16 @@ Standard convention, Tᵢ = Rz(θᵢ) · Tz(dᵢ) · Tx(aᵢ) · Rx(αᵢ):
 |---|---|---|---|---|---|
 | 1 (R) | 0 | 90° | 0.45 | **θ₁** | −170° to 170° |
 | 2 (R) | 0.45 | 0° | 0 | **θ₂** | −45° to 110° |
-| 3 (R) | 0 | 90° | 0 | **θ₃** + 90° | −150° to 150° |
+| 3 (R) | 0 | 90° | 0 | **θ₃** | −60° to 180° |
 | 4 (P) | 0 | 0° | 0.28 + **d₄** | 0 (fixed) | d₄ = 0 to 0.375 m |
 
-The joint variables are in bold. Joint 4 is prismatic, so it has no θ variable: θ₄ stays at 0 and d₄ changes.
+This is the standard D-H convention: each row has constant aᵢ, αᵢ and dᵢ, and exactly one joint variable (in bold), with no offsets. Joints 1-3 are revolute, so θᵢ is the variable. Joint 4 is prismatic, so it has no θ variable: θ₄ stays at 0 and d₄ changes.
 
 * d₁ = 0.45 m is the height of the shoulder above the floor.
 * a₂ = 0.45 m is the length of the upper arm.
 * α₁ = 90° turns the shoulder and elbow axes horizontal, so the arm swings in a vertical plane.
-* The +90° offset on θ₃ together with α₃ = 90° makes z₃ point along the forearm. That means joint 4 slides the end effector along the forearm, like a telescope.
+* α₃ = 90° makes z₃ point along the forearm. That means joint 4 slides the end effector along the forearm, like a telescope.
+* With these frames, θ₃ = 90° means the arm is straight, and the forearm's angle to the horizontal is θ₂ + θ₃ − 90°.
 * d₄ adds to the 0.28 m retracted forearm length.
 
 The end effector position is the last column of ⁰T₄ = ⁰T₁ · ¹T₂ · ²T₃ · ³T₄.
@@ -52,7 +53,7 @@ Steps for each cube (J = joint motion, L = linear motion):
 1. **MoveJ:** turn the base towards the cube.
 2. **MoveJ:** go to a point 15 cm above the cube, with the forearm pointing straight down.
 3. **MoveL:** go straight down to the cube, grab it, then go straight back up. Because the forearm is vertical, only the telescope (joint 4) moves.
-4. **MoveJ:** set the arm up for the shelf level, then turn the base to face the slot. The elbow stays bent upwards the whole time (between 35° and 120°), so the arm never flips or straightens out, just like a normal industrial arm.
+4. **MoveJ:** set the arm up for the shelf level, then turn the base to face the slot. The elbow stays bent upwards the whole time (θ₃ stays between −30° and 55°, well away from 90°, which would be straight), so the arm never flips or straightens out, just like a normal industrial arm.
 5. **MoveL:** slide into the shelf, lower the cube, let go, lift off and back out, all in straight lines.
 
 At the end, a **MoveJ** takes the arm back to its home position.
@@ -63,7 +64,7 @@ At the end, a **MoveJ** takes the arm back to its home position.
 * **Inverse kinematics:** `inverse_kinematics(x, y, z, angle)` solves the joints in closed form:
   * The base angle comes from atan2(y, x).
   * From the side, the elbow has to lie on the line back from the target along the forearm, and also 0.45 m from the shoulder. This gives a quadratic equation for the forearm length.
-  * θ₂, θ₃ and d₄ follow from that length.
+  * θ₂ comes from the elbow position. θ₃ = forearm angle − θ₂ + 90°, and d₄ = forearm length − 0.28 m.
 * **Joint and linear motions:** the program uses the same two motion types as an industrial robot:
   * **MoveJ** (`move_j`): every joint goes from its start value to its end value at the same time. It's quick and simple, but the end effector follows a curve. It's used for the big moves in open space.
   * **MoveL** (`move_l`): the end effector goes in a straight line, with inverse kinematics solved at every frame. It's used near the cubes and inside the bookcase, where the path matters.

@@ -29,12 +29,12 @@ STROKE = 0.375             # how far the telescope can slide out
 LIMITS = [
     (-170 * DEG, 170 * DEG),   # joint 1  base
     (-45 * DEG, 110 * DEG),    # joint 2  shoulder
-    (-150 * DEG, 150 * DEG),   # joint 3  elbow
+    (-60 * DEG, 180 * DEG),    # joint 3  elbow (90 deg = arm straight)
     (0.0, STROKE),             # joint 4  telescope extension d4
 ]
 
 # Start / finish pose: arm folded up and turned to the side
-HOME = [90 * DEG, 50 * DEG, -120 * DEG, 0.0]
+HOME = [90 * DEG, 50 * DEG, -30 * DEG, 0.0]
 
 
 # ---------------------------------------------------------------------------
@@ -44,17 +44,19 @@ def dh_table(q):
     """Return the D-H table for joint values q = [th1, th2, th3, d4].
 
     Each row is (a, alpha, d, theta) using the standard D-H convention.
-      row 1: base joint, alpha = 90 deg turns the next axes horizontal
-      row 2: shoulder, a = upper arm length
-      row 3: elbow, the +90 deg offset and alpha = 90 deg point z3 along the forearm
-      row 4: telescope, theta is fixed at 0 - only d changes (prismatic joint)
+    Every row has exactly one joint variable and no offsets:
+      row 1: base joint      theta1 varies; alpha = 90 deg turns the next axes horizontal
+      row 2: shoulder        theta2 varies; a = upper arm length
+      row 3: elbow           theta3 varies; alpha = 90 deg makes z3 point along the
+                             forearm (theta3 = 90 deg means the arm is straight)
+      row 4: telescope       d4 varies (prismatic joint); theta is fixed at 0
     """
     th1, th2, th3, d4 = q
     return [
         # a          alpha      d                   theta
         (0.0,        90 * DEG,  BASE_HEIGHT,        th1),
         (UPPER_ARM,  0.0,       0.0,                th2),
-        (0.0,        90 * DEG,  0.0,                th3 + 90 * DEG),
+        (0.0,        90 * DEG,  0.0,                th3),
         (0.0,        0.0,       FOREARM_MIN + d4,   0.0),
     ]
 
@@ -120,10 +122,11 @@ def inverse_kinematics(x, y, z, approach_deg, elbow="up"):
          forearm direction, at distance L from the target
       3. the elbow is also exactly UPPER_ARM away from the shoulder
       4. putting 2 and 3 together gives a quadratic for the forearm length L
-      5. then th2 comes from the elbow position, th3 = approach - th2,
-         and the telescope extension is d4 = L - FOREARM_MIN
+      5. then th2 comes from the elbow position, and from the D-H frames the
+         forearm angle is th2 + th3 - 90 deg, so th3 = approach - th2 + 90 deg.
+         The telescope extension is d4 = L - FOREARM_MIN.
 
-    elbow="up" keeps the elbow bent upwards (th3 < 0), "down" the other way.
+    elbow="up" keeps the elbow bent upwards (th3 < 90 deg), "down" the other way.
     Returns None if the point can't be reached.
     """
     phi = approach_deg * DEG
@@ -144,16 +147,16 @@ def inverse_kinematics(x, y, z, approach_deg, elbow="up"):
     for L in (b - np.sqrt(disc), b + np.sqrt(disc)):
         elbow_r, elbow_h = r - L * ur, h - L * uh
         th2 = np.arctan2(elbow_h, elbow_r)
-        th3 = phi - th2
+        th3 = phi - th2 + 90 * DEG
         th3 = (th3 + np.pi) % (2 * np.pi) - np.pi      # keep it between -180 and 180
         q = [th1, th2, th3, L - FOREARM_MIN]
         if within_limits(q):
             answers.append(q)
 
     if elbow == "up":
-        answers = [q for q in answers if q[2] <= 0]
+        answers = [q for q in answers if q[2] <= 90 * DEG]
     else:
-        answers = [q for q in answers if q[2] > 0]
+        answers = [q for q in answers if q[2] > 90 * DEG]
     if not answers:
         return None
     return min(answers, key=lambda q: q[3])           # shortest telescope that works
