@@ -27,18 +27,18 @@ Standard convention, Tᵢ = Rz(θᵢ) · Tz(dᵢ) · Tx(aᵢ) · Rx(αᵢ):
 
 | Joint (i) | aᵢ (m) | αᵢ | dᵢ (m) | θᵢ | Range |
 |---|---|---|---|---|---|
-| 1 (R) | 0 | 90° | 0.65 | **θ₁** | −170° to 170° |
-| 2 (R) | 0.40 | 0° | 0 | **θ₂** | −45° to 110° |
+| 1 (R) | 0 | 90° | 0.45 | **θ₁** | −170° to 170° |
+| 2 (R) | 0.45 | 0° | 0 | **θ₂** | −45° to 110° |
 | 3 (R) | 0 | 90° | 0 | **θ₃** + 90° | −150° to 150° |
-| 4 (P) | 0 | 0° | 0.32 + **d₄** | 0 (fixed) | d₄ = 0 to 0.375 m |
+| 4 (P) | 0 | 0° | 0.28 + **d₄** | 0 (fixed) | d₄ = 0 to 0.375 m |
 
 The joint variables are in bold. Joint 4 is prismatic, so it has no θ variable: θ₄ stays at 0 and d₄ changes.
 
-* d₁ = 0.65 m is the height of the shoulder above the floor.
-* a₂ = 0.40 m is the length of the upper arm.
+* d₁ = 0.45 m is the height of the shoulder above the floor.
+* a₂ = 0.45 m is the length of the upper arm.
 * α₁ = 90° turns the shoulder and elbow axes horizontal, so the arm swings in a vertical plane.
 * The +90° offset on θ₃ together with α₃ = 90° makes z₃ point along the forearm. That means joint 4 slides the end effector along the forearm, like a telescope.
-* d₄ adds to the 0.32 m retracted forearm length.
+* d₄ adds to the 0.28 m retracted forearm length.
 
 The end effector position is the last column of ⁰T₄ = ⁰T₁ · ¹T₂ · ²T₃ · ³T₄.
 
@@ -52,7 +52,7 @@ Steps for each cube:
 1. Turn the base towards the cube.
 2. Move above it with the forearm pointing straight down.
 3. Extend the telescope down to the cube, grab it, and pull the telescope back in to lift it. Only joint 4 moves for this.
-4. Set the arm up for the shelf level, then turn the base to face the slot.
+4. Set the arm up for the shelf level, then turn the base to face the slot. The elbow stays bent upwards the whole time (between 35° and 120°), so the arm never flips or straightens out, just like a normal industrial arm.
 5. Slide into the shelf in a straight line, lower the cube, let go, lift off and back out.
 
 At the end, the arm goes back to its home position.
@@ -62,7 +62,7 @@ At the end, the arm goes back to its home position.
 * **Forward kinematics:** `forward_kinematics(q)` multiplies the four D-H matrices.
 * **Inverse kinematics:** `inverse_kinematics(x, y, z, angle)` solves the joints in closed form:
   * The base angle comes from atan2(y, x).
-  * From the side, the elbow has to lie on the line back from the target along the forearm, and also 0.40 m from the shoulder. This gives a quadratic equation for the forearm length.
+  * From the side, the elbow has to lie on the line back from the target along the forearm, and also 0.45 m from the shoulder. This gives a quadratic equation for the forearm length.
   * θ₂, θ₃ and d₄ follow from that length.
 * **Smooth motion:** every move follows a quintic (5th-order) curve, so speed and acceleration start and finish at zero, with no jerks.
 * **Straight lines:** for the moves into and out of the shelf, inverse kinematics is solved at every frame, so the end effector travels in a straight line.

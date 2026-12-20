@@ -20,9 +20,9 @@ DEG = np.pi / 180          # degrees -> radians
 # ---------------------------------------------------------------------------
 # Robot dimensions (metres)
 # ---------------------------------------------------------------------------
-BASE_HEIGHT = 0.65         # floor up to the shoulder joint (d1)
-UPPER_ARM = 0.40           # shoulder -> elbow (a2)
-FOREARM_MIN = 0.32         # elbow -> end effector with the telescope pulled in
+BASE_HEIGHT = 0.45         # floor up to the shoulder joint (d1)
+UPPER_ARM = 0.45           # shoulder -> elbow (a2)
+FOREARM_MIN = 0.28         # elbow -> end effector with the telescope pulled in
 STROKE = 0.375             # how far the telescope can slide out
 
 # Joint limits: angles in radians, the prismatic joint in metres
@@ -188,11 +188,12 @@ SHELF_TOP = 1.00
 
 # one slot per cube: (x, y, level height, approach angle, elbow)
 # The approach angles were picked so the arm slides into each level without
-# touching the board above or below it.
+# touching the board above or below it, while the elbow stays bent upwards
+# the whole time (like a normal industrial arm - it never flips or goes straight).
 SLOTS = [
-    (0.86,  0.24, LEVELS[0], -18, "down"),     # slot 1: low level, left
-    (0.86,  0.00, LEVELS[1], -34, "up"),       # slot 2: middle level, centre
-    (0.86, -0.24, LEVELS[2], -16, "up"),       # slot 3: top level, right
+    (0.86,  0.24, LEVELS[0], -38, "up"),       # slot 1: low level, left
+    (0.86,  0.00, LEVELS[1], -24, "up"),       # slot 2: middle level, centre
+    (0.86, -0.24, LEVELS[2], -4,  "up"),       # slot 3: top level, right
 ]
 READY_RADIUS = 0.68    # waiting point in front of a slot, outside the bookcase
 
