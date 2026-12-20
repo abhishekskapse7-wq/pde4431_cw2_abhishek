@@ -77,8 +77,14 @@ def test_move_l_is_a_straight_line_and_move_j_is_not():
     assert worst > 1e-3
 
 
-def test_pick_down_move_only_uses_the_telescope():
-    frames = rb.plan_pick_and_place(0, rb.HOME, rb.CUBES)
-    down = np.array([f["q"] for f in frames if "straight down to the cube" in f["step"]])
-    assert np.allclose(down[:, :3], down[0, :3])       # joints 1-3 stay still
-    assert np.ptp(down[:, 3]) > 0.1                     # joint 4 (telescope) does the moving
+def test_pick_keeps_the_telescope_short_and_bends_the_arm():
+    for i in range(3):
+        frames = rb.plan_pick_and_place(i, rb.HOME, rb.CUBES)
+        down = np.array([f["q"] for f in frames if "straight down to the cube" in f["step"]])
+        assert np.allclose(down[:, 3], rb.PICK_TELESCOPE)   # telescope stays short and still
+        assert np.ptp(down[:, 1]) > 0.1                      # the shoulder does the moving
+        tips = np.array([rb.end_effector(q) for q in down])
+        assert np.allclose(tips[:, :2], tips[0, :2], atol=1e-6)   # straight down
+        assert np.allclose(tips[-1], rb.CUBES[i])                 # ends on the cube
+        # at the cube the elbow is clearly bent (forearm about 90 deg to the upper arm)
+        assert abs(down[-1, 2]) < 20 * rb.DEG

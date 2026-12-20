@@ -7,6 +7,10 @@ The robot has 4 joints:
     joint 3  elbow              (revolute)
     joint 4  telescopic forearm (prismatic - it slides in and out)
 
+Joint variables:  q = [theta1, theta2, theta3, q4]
+    q4 is the telescope extension (0 to 0.375 m). The D-H parameter for
+    joint 4 is d4 = 0.28 + q4, the total length of the telescopic forearm.
+
 Everything here is worked out from the D-H table:
     forward kinematics  -> where the end effector is for given joint values
     inverse kinematics  -> which joint values put the end effector at a point
@@ -30,7 +34,7 @@ LIMITS = [
     (-170 * DEG, 170 * DEG),   # joint 1  base
     (-45 * DEG, 110 * DEG),    # joint 2  shoulder
     (-60 * DEG, 180 * DEG),    # joint 3  elbow (90 deg = arm straight)
-    (0.0, STROKE),             # joint 4  telescope extension d4
+    (0.0, STROKE),             # joint 4  telescope extension q4
 ]
 
 # Start / finish pose: arm folded up and turned to the side
@@ -41,7 +45,7 @@ HOME = [90 * DEG, 50 * DEG, -30 * DEG, 0.0]
 # D-H parameters
 # ---------------------------------------------------------------------------
 def dh_table(q):
-    """Return the D-H table for joint values q = [th1, th2, th3, d4].
+    """Return the D-H table for joint values q = [th1, th2, th3, q4].
 
     Each row is (a, alpha, d, theta) using the standard D-H convention.
     Every row has exactly one joint variable and no offsets:
@@ -49,20 +53,21 @@ def dh_table(q):
       row 2: shoulder        theta2 varies; a = upper arm length
       row 3: elbow           theta3 varies; alpha = 90 deg makes z3 point along the
                              forearm (theta3 = 90 deg means the arm is straight)
-      row 4: telescope       d4 varies (prismatic joint); theta is fixed at 0
+      row 4: telescope       d4 = 0.28 + q4 varies (prismatic joint); theta is fixed at 0
     """
-    th1, th2, th3, d4 = q
+    th1, th2, th3, q4 = q
     return [
         # a          alpha      d                   theta
         (0.0,        90 * DEG,  BASE_HEIGHT,        th1),
         (UPPER_ARM,  0.0,       0.0,                th2),
         (0.0,        90 * DEG,  0.0,                th3),
-        (0.0,        0.0,       FOREARM_MIN + d4,   0.0),
+        (0.0,        0.0,       FOREARM_MIN + q4,   0.0),
     ]
 
 
 def dh_matrix(a, alpha, d, theta):
-    """Homogeneous transform for one D-H row:  Rz(theta) Tz(d) Tx(a) Rx(alpha)."""
+    """Calculate the D-H transformation matrix for one joint (standard D-H):
+        A = RotZ(theta) @ TransZ(d) @ TransX(a) @ RotX(alpha)"""
     ct, st = np.cos(theta), np.sin(theta)
     ca, sa = np.cos(alpha), np.sin(alpha)
     return np.array([
@@ -82,6 +87,7 @@ def forward_kinematics(q):
     T = np.eye(4)
     frames = [T]
     for row in dh_table(q):
+        # multiply the individual transformations to find each frame (the last is the tool)
         T = T @ dh_matrix(*row)
         frames.append(T)
     return frames
@@ -124,7 +130,7 @@ def inverse_kinematics(x, y, z, approach_deg, elbow="up"):
       4. putting 2 and 3 together gives a quadratic for the forearm length L
       5. then th2 comes from the elbow position, and from the D-H frames the
          forearm angle is th2 + th3 - 90 deg, so th3 = approach - th2 + 90 deg.
-         The telescope extension is d4 = L - FOREARM_MIN.
+         The telescope extension is q4 = L - FOREARM_MIN.
 
     elbow="up" keeps the elbow bent upwards (th3 < 90 deg), "down" the other way.
     Returns None if the point can't be reached.
@@ -143,6 +149,7 @@ def inverse_kinematics(x, y, z, approach_deg, elbow="up"):
     if disc < 0:
         return None
 
+    # calculate the required joint angles for both roots of the quadratic
     answers = []
     for L in (b - np.sqrt(disc), b + np.sqrt(disc)):
         elbow_r, elbow_h = r - L * ur, h - L * uh
@@ -150,6 +157,7 @@ def inverse_kinematics(x, y, z, approach_deg, elbow="up"):
         th3 = phi - th2 + 90 * DEG
         th3 = (th3 + np.pi) % (2 * np.pi) - np.pi      # keep it between -180 and 180
         q = [th1, th2, th3, L - FOREARM_MIN]
+        # check whether the calculated joints are within their limits
         if within_limits(q):
             answers.append(q)
 
@@ -160,6 +168,29 @@ def inverse_kinematics(x, y, z, approach_deg, elbow="up"):
     if not answers:
         return None
     return min(answers, key=lambda q: q[3])           # shortest telescope that works
+
+
+def inverse_kinematics_fixed_telescope(x, y, z, q4, elbow="up"):
+    """Joint values that put the end effector at (x, y, z) with the telescope
+    held at a chosen extension q4.  The forearm then has a fixed length, so the
+    shoulder and elbow work like a normal two-link arm (law of cosines).
+    This is how the robot picks: short telescope, shoulder and elbow bent."""
+    th1 = np.arctan2(y, x)
+    r = np.hypot(x, y)            # horizontal distance from the base axis
+    h = z - BASE_HEIGHT           # height above the shoulder
+    L = FOREARM_MIN + q4          # forearm length
+
+    # angle the forearm turns away from the upper arm (law of cosines)
+    c = (r * r + h * h - UPPER_ARM ** 2 - L * L) / (2 * UPPER_ARM * L)
+    if abs(c) > 1:
+        return None                                    # too far or too close
+    turn = -np.arccos(c) if elbow == "up" else np.arccos(c)
+
+    th2 = np.arctan2(h, r) - np.arctan2(L * np.sin(turn), UPPER_ARM + L * np.cos(turn))
+    th3 = turn + 90 * DEG         # from the D-H frames: forearm angle = th2 + th3 - 90 deg
+    q = [th1, th2, th3, q4]
+    # check whether the calculated joints are within their limits
+    return q if within_limits(q) else None
 
 
 def inverse_kinematics_any(x, y, z, q_now):
@@ -199,12 +230,18 @@ SLOTS = [
     (0.86, -0.24, LEVELS[2], -4,  "up"),       # slot 3: top level, right
 ]
 READY_RADIUS = 0.68    # waiting point in front of a slot, outside the bookcase
+PICK_TELESCOPE = 0.12  # telescope extension used while picking from the floor (m)
 
 
 # ---------------------------------------------------------------------------
 # Path planning
 # ---------------------------------------------------------------------------
 DT = 1 / 30            # one animation frame (s)
+
+# Joint speed limits used to time every MoveJ (base, shoulder, elbow, telescope).
+# The base carries the whole arm, so it is the slowest joint.
+MAX_SPEED = [40 * DEG, 45 * DEG, 60 * DEG, 0.15]
+LINEAR_SPEED = 0.09    # m/s, peak end-effector speed during a MoveL
 
 
 def quintic(s):
@@ -221,23 +258,39 @@ def quintic(s):
 #                           kinematics is solved at every step. Used close to the
 #                           cubes and the shelves, where the path really matters.
 
-def move_j(q_start, q_end, seconds):
-    """MoveJ: interpolate the joint values from q_start to q_end."""
+def move_time(q_start, q_end):
+    """How long a MoveJ should take so no joint goes faster than its speed limit.
+    With the quintic curve the peak speed is 1.875 x (distance / time)."""
+    return max(1.0, max(1.875 * abs(b - a) / v for a, b, v in zip(q_start, q_end, MAX_SPEED)))
+
+
+def move_j(q_start, q_end, seconds=None):
+    """MoveJ: interpolate the joint values from q_start to q_end.
+    If no duration is given, it is worked out from the joint speed limits."""
     q_start, q_end = np.array(q_start), np.array(q_end)
-    steps = max(2, int(seconds / DT))
+    if seconds is None:
+        seconds = move_time(q_start, q_end)
+    steps = max(2, int(np.ceil(seconds / DT)))
     return [q_start + quintic(k / steps) * (q_end - q_start) for k in range(1, steps + 1)]
 
 
-def move_l(q_start, target, approach_deg, elbow, seconds):
+def move_l(q_start, target, approach_deg, elbow, seconds=None, telescope=None):
     """MoveL: the end effector travels in a straight line to target, keeping
-    the same approach angle."""
+    the same approach angle.  Default duration comes from LINEAR_SPEED.
+    If telescope is given, the telescope stays at that extension instead and
+    the shoulder and elbow bend to follow the line (used for picking)."""
     start = end_effector(q_start)
     target = np.array(target)
-    steps = max(2, int(seconds / DT))
+    if seconds is None:
+        seconds = max(1.0, 1.875 * np.linalg.norm(target - start) / LINEAR_SPEED)
+    steps = max(2, int(np.ceil(seconds / DT)))
     path = []
     for k in range(1, steps + 1):
         point = start + quintic(k / steps) * (target - start)
-        q = inverse_kinematics(*point, approach_deg, elbow)
+        if telescope is None:
+            q = inverse_kinematics(*point, approach_deg, elbow)
+        else:
+            q = inverse_kinematics_fixed_telescope(*point, telescope, elbow)
         if q is None:
             raise ValueError(f"the straight line leaves the workspace at {np.round(point, 3)}")
         path.append(np.array(q))
@@ -250,7 +303,7 @@ def move_l_free(q_start, target, seconds):
     IK answer closest to the previous one, so the arm moves smoothly."""
     start = end_effector(q_start)
     target = np.array(target)
-    steps = max(2, int(seconds / DT))
+    steps = max(2, int(np.ceil(seconds / DT)))
     path, q_prev = [], np.array(q_start, dtype=float)
     for k in range(1, steps + 1):
         point = start + quintic(k / steps) * (target - start)
@@ -266,41 +319,46 @@ def plan_pick_and_place(i, q_now, cubes):
     """Every frame of one pick-and-place: cube i goes from the floor to slot i.
 
     Each frame is a dict with the joint values, all cube positions, which cube
-    is being carried, the motion type (MoveJ / MoveL) and a short description.
+    is being carried, the motion type (MoveJ / MoveL), a short status message
+    and a description of the step.
     """
     cubes = [np.array(c, dtype=float) for c in cubes]
     frames = []
     q = np.array(q_now, dtype=float)
 
-    def add(motion, path, text, carrying=None):
+    def add(motion, path, status, text, carrying=None):
         nonlocal q
         for qq in path:
             if carrying is not None:
                 cubes[carrying] = end_effector(qq)       # cube moves with the end effector
             frames.append({"q": qq, "cubes": [c.copy() for c in cubes], "carrying": carrying,
-                           "motion": motion, "step": f"{motion}  {text}"})
+                           "motion": motion, "status": status, "cycle": i,
+                           "step": f"{motion}  {text}"})
         q = path[-1]
 
-    def wait(text):
-        add("Wait", [q] * 10, text)
+    def wait(status, text):
+        add("Wait", [q] * 15, status, text)
 
     cx, cy, cz = cubes[i]
     sx, sy, level, approach, elbow = SLOTS[i]
     n = i + 1
 
     # --- 1. pick the cube up from the floor -------------------------------
-    grab = inverse_kinematics(cx, cy, cz, -90)          # forearm pointing straight down
-    above = grab.copy()
-    above[3] -= 0.15                                     # 15 cm above the cube
+    # like a standard industrial robot, the telescope stays short while picking
+    # and the shoulder and elbow bend to reach down to the cube
+    above = inverse_kinematics_fixed_telescope(cx, cy, cz + 0.15, PICK_TELESCOPE)   # 15 cm above the cube
 
-    turn = q.copy(); turn[0] = grab[0]
-    add("MoveJ", move_j(q, turn, 1.5), f"Pick {n}: turn the base towards cube {n}")
-    add("MoveJ", move_j(q, above, 2.0), f"Pick {n}: go to the point above the cube")
-    # straight down onto the cube - with the forearm vertical this is done by the
-    # telescope alone (joint 4), the other joints stay still
-    add("MoveL", move_l(q, [cx, cy, cz], -90, "up", 1.5), f"Pick {n}: straight down to the cube")
-    wait(f"Pick {n}: grab the cube")
-    add("MoveL", move_l(q, [cx, cy, cz + 0.15], -90, "up", 1.5), f"Pick {n}: straight up, lifting the cube", i)
+    moving, picking, placing = f"Moving towards cube {n}", f"Picking cube {n}", f"Placing cube {n}"
+    turn = q.copy(); turn[0] = above[0]
+    add("MoveJ", move_j(q, turn), moving, f"Pick {n}: turn the base towards cube {n}")
+    add("MoveJ", move_j(q, above), moving, f"Pick {n}: go to the point above the cube")
+    # straight down onto the cube and back up: the telescope (joint 4) stays
+    # still, the shoulder and elbow make the straight line
+    add("MoveL", move_l(q, [cx, cy, cz], None, "up", telescope=PICK_TELESCOPE), picking,
+        f"Pick {n}: straight down to the cube")
+    wait(picking, f"Pick {n}: grab the cube")
+    add("MoveL", move_l(q, [cx, cy, cz + 0.15], None, "up", telescope=PICK_TELESCOPE), picking,
+        f"Pick {n}: straight up, lifting the cube", i)
 
     # --- 2. carry it round to the bookcase --------------------------------
     # set the arm's shape while still facing away from the bookcase,
@@ -310,16 +368,16 @@ def plan_pick_and_place(i, q_now, cubes):
     ready = [READY_RADIUS * np.cos(angle), READY_RADIUS * np.sin(angle), hover]
     q_ready = inverse_kinematics(*ready, approach, elbow)
     shaped = np.array(q_ready); shaped[0] = q[0]
-    add("MoveJ", move_j(q, shaped, 2.5), f"Place {n}: set the arm for level {n}", i)
-    add("MoveJ", move_j(q, q_ready, 2.5), f"Place {n}: turn to face slot {n}", i)
+    add("MoveJ", move_j(q, shaped), placing, f"Place {n}: set the arm for level {n}", i)
+    add("MoveJ", move_j(q, q_ready), placing, f"Place {n}: turn to face slot {n}", i)
 
     # --- 3. put it on the shelf -------------------------------------------
-    add("MoveL", move_l(q, [sx, sy, hover], approach, elbow, 2.5), f"Place {n}: slide into level {n}", i)
-    add("MoveL", move_l(q, [sx, sy, level + CUBE / 2], approach, elbow, 1.0), f"Place {n}: lower the cube onto the shelf", i)
-    wait(f"Place {n}: let go")
+    add("MoveL", move_l(q, [sx, sy, hover], approach, elbow), placing, f"Place {n}: slide into level {n}", i)
+    add("MoveL", move_l(q, [sx, sy, level + CUBE / 2], approach, elbow), placing, f"Place {n}: lower the cube onto the shelf", i)
+    wait(placing, f"Place {n}: let go")
     up = level + CUBE / 2 + 0.05                         # 5 cm above the cube before backing out
-    add("MoveL", move_l(q, [sx, sy, up], approach, elbow, 1.0), f"Place {n}: lift off the cube")
-    add("MoveL", move_l(q, [ready[0], ready[1], up], approach, elbow, 2.5), f"Place {n}: back out of the bookcase")
+    add("MoveL", move_l(q, [sx, sy, up], approach, elbow), placing, f"Place {n}: lift off the cube")
+    add("MoveL", move_l(q, [ready[0], ready[1], up], approach, elbow), placing, f"Place {n}: back out of the bookcase")
     return frames
 
 
@@ -327,24 +385,50 @@ def plan_home(q_now, cubes):
     """MoveJ back home: turn the base first, then fold the arm."""
     q = np.array(q_now, dtype=float)
     turn = q.copy(); turn[0] = HOME[0]
-    path = move_j(q, turn, 2.0) + move_j(turn, HOME, 2.0)
-    return [{"q": qq, "cubes": [np.array(c) for c in cubes], "carrying": None,
-             "motion": "MoveJ", "step": "MoveJ  going home"} for qq in path]
+    path = move_j(q, turn) + move_j(turn, HOME)
+    return [{"q": qq, "cubes": [np.array(c) for c in cubes], "carrying": None, "motion": "MoveJ",
+             "status": "Returning home", "cycle": None, "step": "MoveJ  going home"} for qq in path]
 
 
 # ---------------------------------------------------------------------------
 # Extra: workspace and Jacobian
 # ---------------------------------------------------------------------------
-def workspace_points(n=3000):
-    """Random joint values inside the limits -> points the end effector can reach."""
-    rng = np.random.default_rng(1)
-    points = []
-    for _ in range(n):
-        q = [rng.uniform(lo, hi) for lo, hi in LIMITS]
-        p = end_effector(q)
-        if p[2] >= 0:                     # ignore points under the floor
-            points.append(p)
-    return np.array(points)
+def workspace_boundary(cell=0.01):
+    """Boundary of the reachable workspace (sampled, so it is an approximation).
+
+    The base joint only turns the arm about the z axis, so the workspace is the
+    same in every vertical plane through the base. In that plane (r = distance
+    from the z axis, z = height) the shoulder, elbow and telescope are swept
+    through their whole ranges, and every grid cell the end effector reaches is
+    marked. The edges of the marked area are then traced with contour lines.
+    This keeps any holes the arm can't reach (unlike a convex hull).
+
+    Returns a list of curves, each an array of (r, z) points, z >= 0 (floor).
+    """
+    import contourpy                                     # installed with matplotlib
+
+    r_max = UPPER_ARM + FOREARM_MIN + STROKE + 0.05
+    z_max = BASE_HEIGHT + r_max
+    nr, nz = int(r_max / cell) + 1, int(z_max / cell) + 1
+    reached = np.zeros((nz, nr))
+
+    th2 = np.radians(np.arange(-45, 110.1, 0.5))          # shoulder range
+    th3 = np.radians(np.arange(-60, 180.1, 0.5))          # elbow range
+    q4 = np.linspace(0, STROKE, 16)                       # telescope range
+    T2, T3, Q4 = np.meshgrid(th2, th3, q4, indexing="ij")
+    # end effector in the arm plane (from the D-H frames):
+    # elbow = L1 (cos th2, sin th2); forearm direction angle = th2 + th3 - 90 deg
+    phi = T2 + T3 - np.pi / 2
+    L = FOREARM_MIN + Q4
+    r = np.abs(UPPER_ARM * np.cos(T2) + L * np.cos(phi))
+    z = BASE_HEIGHT + UPPER_ARM * np.sin(T2) + L * np.sin(phi)
+    keep = z >= 0
+    reached[(z[keep] / cell).astype(int), (r[keep] / cell).astype(int)] = 1
+
+    rr = np.arange(nr) * cell
+    zz = np.arange(nz) * cell
+    gen = contourpy.contour_generator(rr, zz, reached)
+    return [line for line in gen.lines(0.5) if len(line) > 10]
 
 
 def jacobian(q):
