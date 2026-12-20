@@ -1,7 +1,7 @@
 # PDE4431 Coursework 2 – Shelf loading robot
 
 
-🎥 **Demo video:** 
+🎥 **Demo video:** https://youtu.be/2LK4HeElMys
 
 A 4-joint robot arm that picks three cubes up from the floor and puts each one on a different level of a bookcase. The robot is defined by its D-H parameters and shown as a stick diagram in an animated 3D simulation.
 
