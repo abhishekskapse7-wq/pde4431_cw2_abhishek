@@ -11,14 +11,14 @@ What you can do in the window:
                                either with a joint motion or in a straight line
   * Joint graphs               plot how every joint moved during the last run
   * Workspace                  show the points the end effector can reach
-The D-H table on the right updates live as the robot moves.
+The D-H table on the right updates live as the robot moves (the sliders catch
+up when a motion finishes, which keeps the animation fast).
 """
 
 import time
 
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.animation import FuncAnimation
 from matplotlib.widgets import Button, Slider, TextBox
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
@@ -51,16 +51,30 @@ class Simulation:
         self.trail = []          # recent end-effector positions and their motion type
         self.motion = "MoveJ"    # motion type of the current frame
         self.updating_sliders = False
+        self.play_time = 0.0     # how far into the queued motion we are (s)
         self.last_time = time.time()
+        self.background = None   # saved picture of everything that doesn't move
 
         self.fig = plt.figure("PDE4431 CW2 - Shelf loading robot", figsize=(14, 8))
         self.ax = self.fig.add_axes([0.0, 0.05, 0.62, 0.9], projection="3d")
         self.draw_scene()
         self.make_controls()
+
+        # Blitting (to keep the animation smooth): the parts that move are marked
+        # "animated", so a normal redraw leaves them out. That redraw is saved as a
+        # background picture, and each frame we only paste the background back and
+        # draw the moving parts on top - much faster than redrawing the whole window.
+        self.moving = [self.links, self.telescope, self.rev_joints, self.pris_joint, self.tip,
+                       self.path_j, self.path_l, self.message, self.info] + self.variable_text + self.cube_art
+        for artist in self.moving:
+            artist.set_animated(True)
+        self.fig.canvas.mpl_connect("draw_event", self.on_full_draw)
         self.redraw()
 
-        # FuncAnimation calls self.step about 30 times a second
-        self.anim = FuncAnimation(self.fig, self.step, interval=33, cache_frame_data=False)
+        # a timer calls self.step about 60 times a second
+        self.timer = self.fig.canvas.new_timer(interval=16)
+        self.timer.add_callback(self.step)
+        self.timer.start()
 
     # ------------------------------------------------------------------ scene
     def draw_scene(self):
@@ -157,6 +171,19 @@ class Simulation:
                                     loc="upper center", cellLoc="center")
         self.table.auto_set_font_size(False); self.table.set_fontsize(10); self.table.scale(1, 1.4)
 
+        # The constant entries are written into the table once. The 4 joint
+        # variables (theta1-3 and d4) are separate text labels placed over their
+        # cells, so only those 4 numbers are redrawn while the robot moves.
+        self.variable_cells = [(1, 4), (2, 4), (3, 4), (4, 3)]
+        for row, (a, alpha, d, theta) in enumerate(rb.dh_table(self.q), start=1):
+            cells = [f"{row} ({'P' if row == 4 else 'R'})", f"{a:.2f}", f"{alpha / rb.DEG:.0f}",
+                     f"{d:.3f}", "0 (fixed)" if row == 4 else ""]
+            for col, text in enumerate(cells):
+                self.table[row, col].get_text().set_text("" if (row, col) in self.variable_cells else text)
+        self.variable_text = [table_ax.text(0, 0, "", ha="center", va="center", fontsize=10, weight="bold",
+                                            color="#2457d6", transform=table_ax.transAxes)
+                              for _ in self.variable_cells]
+
         self.info = fig.text(0.64, 0.04, "", fontsize=9.5, family="monospace")
 
     # ------------------------------------------------------------------ drawing
@@ -169,7 +196,7 @@ class Simulation:
         self.tip.set_data_3d(pts[4:, 0], pts[4:, 1], pts[4:, 2])
 
         # remember where the end effector went and with which kind of motion
-        self.trail = (self.trail + [(pts[4], self.motion)])[-400:]
+        self.trail = (self.trail + [(pts[4], self.motion)])[-600:]
         for line, kind in ((self.path_j, "MoveJ"), (self.path_l, "MoveL")):
             xs, ys, zs = [], [], []
             for p, m in self.trail:
@@ -182,49 +209,90 @@ class Simulation:
         for art, c in zip(self.cube_art, self.cubes):
             art.set_verts(cube_faces(c))
 
-        # D-H table: joint 4 is prismatic, so its theta is fixed and d is the variable
-        for row, (a, alpha, d, theta) in enumerate(rb.dh_table(self.q), start=1):
-            theta_text = f"{theta / rb.DEG:.1f}" if row < 4 else "0 (fixed)"
-            cells = [f"{row} ({'P' if row == 4 else 'R'})", f"{a:.2f}", f"{alpha / rb.DEG:.0f}", f"{d:.3f}", theta_text]
-            for col, text in enumerate(cells):
-                cell = self.table[row, col]
-                cell.get_text().set_text(text)
-                variable = (col == 4 and row < 4) or (col == 3 and row == 4)
-                cell.get_text().set_color("#2457d6" if variable else "black")
-                cell.get_text().set_weight("bold" if variable else "normal")
+        # D-H table joint variables: theta for joints 1-3, d for joint 4 (prismatic,
+        # so its theta stays fixed at 0)
+        table = rb.dh_table(self.q)
+        for label, (row, col) in zip(self.variable_text, self.variable_cells):
+            a, alpha, d, theta = table[row - 1]
+            label.set_text(f"{theta / rb.DEG:.1f}" if col == 4 else f"{d:.3f}")
 
         x, y, z = pts[4]
         self.info.set_text(f"end effector:  x = {x:.3f}   y = {y:.3f}   z = {z:.3f} m\n"
                            f"forearm angle: {(self.q[1] + self.q[2]) / rb.DEG:.1f}°\n"
                            f"manipulability: {rb.manipulability(self.q):.3f}")
 
-        # keep the sliders showing the current joint values
+        # sliders are only updated when the robot isn't playing a motion
+        # (redrawing them every frame would slow the animation down)
+        if not self.queue:
+            self.sync_sliders()
+        self.show()
+
+    def sync_sliders(self):
+        """Make the sliders show the current joint values."""
         self.updating_sliders = True
         for i, s in enumerate(self.sliders):
             s.set_val(self.q[i] / rb.DEG if i < 3 else self.q[i])
         self.updating_sliders = False
 
+    def on_full_draw(self, _event):
+        """After a normal (full) redraw: save it as the background and put the
+        moving parts on top."""
+        # put the 4 variable labels exactly over their table cells
+        for label, (row, col) in zip(self.variable_text, self.variable_cells):
+            cell = self.table[row, col]
+            label.set_position((cell.get_x() + cell.get_width() / 2, cell.get_y() + cell.get_height() / 2))
+        self.background = self.fig.canvas.copy_from_bbox(self.fig.bbox)
+        self.draw_moving_parts()
+
+    def draw_moving_parts(self):
+        for artist in self.moving:
+            if hasattr(artist, "do_3d_projection"):      # 3D shapes must be projected first
+                artist.do_3d_projection()
+            self.fig.draw_artist(artist)
+
+    def show(self):
+        """Update the screen: fast blit if we have a background, otherwise a full redraw."""
+        canvas = self.fig.canvas
+        if self.background is None or not getattr(canvas, "supports_blit", False):
+            canvas.draw_idle()
+            return
+        canvas.restore_region(self.background)
+        self.draw_moving_parts()
+        canvas.blit(self.fig.bbox)
+        canvas.flush_events()
+
     def say(self, text, good=True):
         self.message.set_text(text)
         self.message.set_color("#1f6f3f" if good else "#c0392b")
+        if not self.queue:
+            self.show()
 
     # ------------------------------------------------------------------ animation
-    def step(self, _frame):
-        """Called by FuncAnimation.  Plays the queued frames in real time."""
+    def step(self):
+        """Called by the timer.  Plays the queued motion in real time.
+        The planned frames are 1/30 s apart; between two of them the joint values
+        are blended, so the motion stays smooth whatever the screen refresh rate."""
         now = time.time()
         if self.queue:
-            # skip frames if drawing is slow, so the motion keeps real speed
-            n = max(1, int((now - self.last_time) / rb.DT))
-            frame = None
-            for _ in range(min(n, len(self.queue))):
-                frame = self.queue.pop(0)
-            self.q = frame["q"]
-            self.cubes = frame["cubes"]
-            self.motion = frame["motion"]
-            self.say(frame["step"])
-            self.redraw()
-            if not self.queue:
-                self.say("Done.")
+            self.play_time += now - self.last_time
+            position = self.play_time / rb.DT          # e.g. 41.6 = 60% of the way from frame 41 to 42
+            k = int(position)
+            if k >= len(self.queue) - 1:               # reached the end
+                frame = self.queue[-1]
+                self.q, self.cubes, self.motion = frame["q"], frame["cubes"], frame["motion"]
+                self.queue = []
+                self.message.set_text("Done.")
+                self.redraw()
+                self.fig.canvas.draw_idle()            # full redraw once, to update the sliders
+            else:
+                a, b = self.queue[k], self.queue[k + 1]
+                t = position - k
+                self.q = (1 - t) * np.array(a["q"]) + t * np.array(b["q"])
+                self.cubes = [(1 - t) * np.array(ca) + t * np.array(cb) for ca, cb in zip(a["cubes"], b["cubes"])]
+                self.motion = a["motion"]
+                self.message.set_text(a["step"])
+                self.message.set_color("#1f6f3f")
+                self.redraw()
         self.last_time = now
 
     def start_task(self, cube_numbers):
@@ -242,6 +310,7 @@ class Simulation:
             self.say("Those cubes are already on their shelves - press Reset.", False)
             return
         frames += rb.plan_home(q, cubes)
+        self.play_time = 0.0
         self.queue = frames
         self.last_run = list(frames)
         self.trail = []
@@ -251,7 +320,7 @@ class Simulation:
         self.q = np.array(rb.HOME, dtype=float)
         self.cubes = [np.array(c) for c in rb.CUBES]
         self.trail = []
-        self.say("Reset.")
+        self.message.set_text("Reset.")
         self.redraw()
 
     # ------------------------------------------------------------------ manual control
@@ -291,6 +360,7 @@ class Simulation:
 
         error = np.linalg.norm(rb.end_effector(q) - [x, y, z]) * 1000    # check IK with FK
         text = f"{motion}  to ({x}, {y}, {z})  -  IK checked with FK, error {error:.4f} mm"
+        self.play_time = 0.0
         self.queue = [{"q": qq, "cubes": self.cubes, "motion": motion, "step": text} for qq in path]
         self.last_run = list(self.queue)
 
@@ -303,6 +373,7 @@ class Simulation:
             self.say("Workspace: every dot is a point the end effector can reach")
         else:
             self.workspace.set_visible(not self.workspace.get_visible())
+        self.fig.canvas.draw_idle()          # the dots are part of the background
 
     def joint_graphs(self, _event=None):
         if not self.last_run:

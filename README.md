@@ -94,6 +94,7 @@ Tests: `pytest`
 * Telescope-only lifting: only the prismatic joint moves when picking a cube up
 * Joint graphs and a workspace plot
 * The Jacobian and a manipulability value, which shows how freely the arm can move and drops to 0 at a singularity
+* Smooth animation: only the moving parts are redrawn each frame (blitting), and the motion is blended between planned frames, so it plays at the screen's full frame rate
 * Automated tests
 
 ## Files
