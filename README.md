@@ -1,6 +1,5 @@
 # PDE4431 Coursework 2 – Shelf loading robot
 
-**Author:** Abhishek · **Language:** Python (numpy + matplotlib)
 
 🎥 **Demo video:** 
 
